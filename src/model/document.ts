@@ -67,6 +67,17 @@ export function removeLayer(doc: Doc, id: LayerId): Doc {
   return { ...doc, layers: [...doc.layers.slice(0, i), ...doc.layers.slice(i + 1)] };
 }
 
+/** Moves a layer to `index` in the bottom-to-top order. */
+export function moveLayer(doc: Doc, id: LayerId, index: number): Doc {
+  const from = layerIndex(doc, id);
+  if (from < 0) throw new Error(`No layer ${id}`);
+  const layers = doc.layers.slice();
+  const [layer] = layers.splice(from, 1);
+  const to = Math.max(0, Math.min(index, layers.length));
+  layers.splice(to, 0, layer!);
+  return { ...doc, layers };
+}
+
 export type LayerPatch = Partial<Omit<ImageLayer, "id" | "kind" | "imageId" | "width" | "height">>;
 
 /** Returns a doc where the layer is replaced by a patched copy. Other layers keep their identity. */

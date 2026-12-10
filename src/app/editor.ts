@@ -1,60 +1,153 @@
 /**
- * Wires the document, history, renderer and input together. UI panels arrive in M2.
+ * The editor's state and actions: document history, files, selection, active tool,
+ * view (zoom/pan) and rendering. The UI (src/ui) reads this and calls its methods;
+ * input handlers (canvas-input.ts, shortcuts.ts) translate events into these calls.
  */
-import { History } from "../commands/history";
-import { EMPTY_DOC, isEmpty, type Doc } from "../model/document";
+import { History, type Command } from "../commands/history";
+import {
+  duplicateLayerCommand,
+  importImageCommand,
+  removeLayerCommand,
+  reorderLayerCommand,
+  updateLayerCommand,
+  compositeCommand,
+} from "../commands/layer-commands";
+import {
+  EMPTY_DOC,
+  findLayer,
+  isEmpty,
+  layerIndex,
+  updateLayer,
+  type Doc,
+  type ImageId,
+  type Layer,
+  type LayerId,
+  type LayerPatch,
+} from "../model/document";
 import { pickImageFiles } from "../platform/files";
 import { Compositor } from "../render/compositor";
-import { fitView, ScreenRenderer, type ViewState } from "../render/viewport";
-import { ImageStore, MAX_IMPORT_SIDE } from "./images";
-import { importFiles, type ImportResult } from "./import";
+import { centered, clampZoom, fitView, zoomAt, type ViewState } from "../render/view";
+import { ScreenRenderer } from "../render/viewport";
+import { flip, translate } from "../tools/transform-math";
+import { FileLibrary, type FileEntry } from "./files";
+import { ImageStore, MAX_IMPORT_SIDE, newId } from "./images";
+import { importToLibrary, type ImportResult } from "./import";
 
-export interface EditorElements {
-  canvas: HTMLCanvasElement;
-  viewport: HTMLElement;
-  status: HTMLElement;
-  hint: HTMLElement;
-  dropOverlay: HTMLElement;
+export type ToolId = "move" | "scissors" | "brush" | "eraser" | "text" | "crop" | "eyedropper";
+
+export interface ToolInfo {
+  id: ToolId;
+  label: string;
+  key: string;
+  /** Milestone that brings the tool, if it isn't available yet. */
+  comingIn?: string;
 }
 
+export const TOOLS: readonly ToolInfo[] = [
+  { id: "move", label: "Move", key: "V" },
+  { id: "scissors", label: "Scissors", key: "S", comingIn: "M3" },
+  { id: "brush", label: "Brush", key: "B", comingIn: "M3b" },
+  { id: "eraser", label: "Eraser", key: "E", comingIn: "M3b" },
+  { id: "text", label: "Text", key: "T", comingIn: "M5" },
+  { id: "crop", label: "Crop", key: "C", comingIn: "M7" },
+  { id: "eyedropper", label: "Eyedropper", key: "I", comingIn: "M3b" },
+];
+
+export type Listener = () => void;
+
+const NUDGE_MERGE_MS = 1000;
+
 export class Editor {
+  private lastNudgeAt = -Infinity;
   readonly images = new ImageStore();
+  readonly files = new FileLibrary();
   readonly history = new History(EMPTY_DOC, 200, (ids) => this.releaseImages(ids));
+  readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext;
   private gpu: { compositor: Compositor; screen: ScreenRenderer } | null = null;
-  private view: ViewState = { zoom: 1, offsetX: 0, offsetY: 0 };
-  private composited: Doc | null = null;
-  private frame = 0;
-  private message = "";
-  private renderError = "";
-  private picking = false;
 
-  constructor(private readonly el: EditorElements) {
-    const gl = el.canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: false });
+  private _view: ViewState = { zoom: 1, offsetX: 0, offsetY: 0 };
+  /** While true the view re-fits on resize and when the canvas size changes. */
+  private fitting = true;
+  private _selected: LayerId | null = null;
+  private _tool: ToolId = "move";
+  private _preview: Doc | null = null;
+  private _panelsHidden = false;
+  private composited: Doc | null = null;
+  private lastDocSize = "0x0";
+  private frame = 0;
+  private picking = false;
+  private _message = "";
+  private renderError = "";
+  private readonly listeners = new Set<Listener>();
+
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.canvas.dataset.testid = "canvas";
+    const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: false });
     if (!gl) throw new Error("WebGL2 is not available");
     this.gl = gl;
     this.createGpu();
 
     // The GPU can drop the context (driver update or reset, sleep, GPU switch).
     // Rebuild everything from the image store when it comes back.
-    el.canvas.addEventListener("webglcontextlost", (e) => {
+    this.canvas.addEventListener("webglcontextlost", (e) => {
       e.preventDefault();
       this.gpu = null;
       this.composited = null;
       this.renderError = "Graphics reset, restoring…";
-      this.updateChrome();
+      this.emit();
     });
-    el.canvas.addEventListener("webglcontextrestored", () => {
+    this.canvas.addEventListener("webglcontextrestored", () => {
       this.renderError = "";
       this.createGpu();
       this.requestRender();
     });
 
-    this.history.subscribe(() => this.requestRender());
-    new ResizeObserver(() => this.requestRender()).observe(el.canvas);
-    this.bindKeys();
-    this.bindDragAndDrop();
-    this.requestRender();
+    this.history.subscribe(() => {
+      if (this._selected && !findLayer(this.doc, this._selected)) this._selected = null;
+      this.requestRender();
+    });
+    new ResizeObserver(() => this.requestRender()).observe(this.canvas);
+  }
+
+  // ---- state -------------------------------------------------------------------------
+
+  get doc(): Doc {
+    return this.history.doc;
+  }
+
+  /** What is on screen: the document, or a live preview during a drag. */
+  get displayDoc(): Doc {
+    return this._preview ?? this.history.doc;
+  }
+
+  get view(): ViewState {
+    return this._view;
+  }
+
+  get selectedId(): LayerId | null {
+    return this._selected;
+  }
+
+  get selectedLayer(): Layer | undefined {
+    return this._selected ? findLayer(this.displayDoc, this._selected) : undefined;
+  }
+
+  get tool(): ToolId {
+    return this._tool;
+  }
+
+  get panelsHidden(): boolean {
+    return this._panelsHidden;
+  }
+
+  get message(): string {
+    return this._message;
+  }
+
+  get statusError(): string {
+    return this.renderError;
   }
 
   get compositor(): Compositor {
@@ -62,30 +155,88 @@ export class Editor {
     return this.gpu.compositor;
   }
 
-  private createGpu(): void {
-    this.gpu = {
-      compositor: new Compositor(this.gl, (id) => this.images.get(id)),
-      screen: new ScreenRenderer(this.gl, this.el.canvas),
-    };
-  }
-
-  private releaseImages(ids: readonly string[]): void {
-    for (const id of ids) {
-      this.gpu?.compositor.releaseImage(id);
-      this.images.release(id);
-    }
-  }
-
-  get doc(): Doc {
-    return this.history.doc;
-  }
-
   get maxImportSide(): number {
     return Math.min(MAX_IMPORT_SIDE, this.gpu?.compositor.maxTextureSize ?? MAX_IMPORT_SIDE);
   }
 
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) l();
+  }
+
+  setMessage(message: string): void {
+    this._message = message;
+    this.emit();
+  }
+
+  /** Ends the current run of merged edits, so the next edit is its own undo step. */
+  breakCoalescing(): void {
+    this.history.breakCoalescing();
+  }
+
+  select(id: LayerId | null): void {
+    if (id === this._selected) return;
+    this._selected = id && findLayer(this.doc, id) ? id : null;
+    this.history.breakCoalescing();
+    this.emit();
+  }
+
+  setTool(tool: ToolId): void {
+    const info = TOOLS.find((t) => t.id === tool);
+    if (info?.comingIn) {
+      this.setMessage(`${info.label} arrives in ${info.comingIn}`);
+      return;
+    }
+    this._tool = tool;
+    this.emit();
+  }
+
+  togglePanels(): void {
+    this._panelsHidden = !this._panelsHidden;
+    this.emit();
+  }
+
+  // ---- history -----------------------------------------------------------------------
+
+  commit(cmd: Command, coalesceKey?: string): void {
+    this._preview = null;
+    this.history.execute(cmd, coalesceKey);
+  }
+
+  /** Shows `doc` instead of the real document until commit() or cancelPreview(). */
+  preview(doc: Doc): void {
+    this._preview = doc;
+    this.requestRender();
+  }
+
+  cancelPreview(): void {
+    if (!this._preview) return;
+    this._preview = null;
+    this.requestRender();
+  }
+
+  previewLayer(id: LayerId, patch: LayerPatch): void {
+    this.preview(updateLayer(this.doc, id, patch));
+  }
+
+  undo(): void {
+    this._preview = null;
+    this.history.undo();
+  }
+
+  redo(): void {
+    this._preview = null;
+    this.history.redo();
+  }
+
+  // ---- files and placement -----------------------------------------------------------
+
   async openFiles(): Promise<ImportResult> {
-    if (this.picking) return { imported: 0, failed: [] };
+    if (this.picking) return { added: [], failed: [] };
     this.picking = true;
     try {
       return await this.import(await pickImageFiles());
@@ -94,16 +245,144 @@ export class Editor {
     }
   }
 
-  async import(files: readonly File[]): Promise<ImportResult> {
-    if (files.length === 0) return { imported: 0, failed: [] };
-    this.message = "";
-    const result = await importFiles(files, this.history, this.images, this.maxImportSide);
-    this.message = result.failed.length ? `Couldn't open: ${result.failed.join(", ")}` : "";
-    this.requestRender();
+  /**
+   * Adds files to the Files panel. With `place`, every file is also placed as a layer,
+   * centred on `place.at` (a document point) or on the canvas. Without it, only the first
+   * file is placed, and only if the canvas is empty.
+   */
+  async import(files: readonly File[], place?: { at?: { x: number; y: number } }): Promise<ImportResult> {
+    if (files.length === 0) return { added: [], failed: [] };
+    this._message = "";
+    const result = await importToLibrary(files, this.files, this.images, this.maxImportSide, () => this.emit());
+    this._message = result.failed.length ? `Couldn't open: ${result.failed.join(", ")}` : "";
+    if (place) this.placeFiles(result.added, isEmpty(this.doc) ? undefined : place.at);
+    else if (isEmpty(this.doc) && result.added[0]) this.placeFiles([result.added[0]]);
+    this.emit();
     return result;
   }
 
+  placeFile(fileId: string, at?: { x: number; y: number }): void {
+    const file = this.files.get(fileId);
+    if (file) this.placeFiles([file], at);
+  }
+
+  private placeFiles(files: readonly FileEntry[], at?: { x: number; y: number }): void {
+    if (files.length === 0) return;
+    const commands = files.map((f) =>
+      importImageCommand(
+        {
+          kind: "image",
+          id: newId("layer"),
+          name: f.name,
+          imageId: f.imageId,
+          width: f.width,
+          height: f.height,
+          visible: true,
+          opacity: 1,
+          blendMode: "normal",
+        },
+        at,
+      ),
+    );
+    this.commit(commands.length === 1 ? commands[0]! : compositeCommand(`Place ${commands.length} images`, commands));
+    this._selected = this.doc.layers.at(-1)?.id ?? null;
+    this.emit();
+  }
+
+  thumbFor(imageId: ImageId): string | undefined {
+    return this.files.byImage(imageId)?.thumbUrl;
+  }
+
+  // ---- layer actions -----------------------------------------------------------------
+
+  updateLayer(id: LayerId, patch: LayerPatch, label: string, coalesceKey?: string): void {
+    if (!findLayer(this.doc, id)) return;
+    this.commit(updateLayerCommand(id, patch, label), coalesceKey);
+  }
+
+  deleteLayer(id: LayerId | null = this._selected): void {
+    if (!id || !findLayer(this.doc, id)) return;
+    const i = layerIndex(this.doc, id);
+    this.commit(removeLayerCommand(id));
+    const layers = this.doc.layers;
+    this._selected = layers[Math.min(i, layers.length - 1)]?.id ?? null;
+    this.emit();
+  }
+
+  duplicateLayer(id: LayerId | null = this._selected): void {
+    if (!id || !findLayer(this.doc, id)) return;
+    const copyId = newId("layer");
+    this.commit(duplicateLayerCommand(id, copyId));
+    this._selected = copyId;
+    this.emit();
+  }
+
+  /** Moves a layer to `index`, counted from the bottom of the stack. */
+  reorderLayer(id: LayerId, index: number): void {
+    const from = layerIndex(this.doc, id);
+    const to = Math.max(0, Math.min(index, this.doc.layers.length - 1));
+    if (from < 0 || from === to) return;
+    this.commit(reorderLayerCommand(id, to));
+  }
+
+  /** Moves the selected layer one step up (+1) or down (-1) the stack. */
+  raiseSelected(delta: 1 | -1): void {
+    if (!this._selected) return;
+    this.reorderLayer(this._selected, layerIndex(this.doc, this._selected) + delta);
+  }
+
+  nudgeSelected(dx: number, dy: number): void {
+    const layer = this._selected ? findLayer(this.doc, this._selected) : undefined;
+    if (!layer) return;
+    // A burst of nudges is one undo step; a pause of a second starts a new one.
+    const now = performance.now();
+    if (now - this.lastNudgeAt > NUDGE_MERGE_MS) this.history.breakCoalescing();
+    this.lastNudgeAt = now;
+    this.updateLayer(layer.id, { transform: translate(layer.transform, dx, dy) }, "Nudge layer", `nudge:${layer.id}`);
+  }
+
+  flipSelected(axis: "x" | "y"): void {
+    const layer = this._selected ? findLayer(this.doc, this._selected) : undefined;
+    if (!layer) return;
+    this.updateLayer(layer.id, { transform: flip(layer.transform, axis) }, axis === "x" ? "Flip horizontal" : "Flip vertical");
+  }
+
+  /** Back to 100% size, no rotation, no flip; the layer stays where it is. */
+  resetTransform(): void {
+    const layer = this._selected ? findLayer(this.doc, this._selected) : undefined;
+    if (!layer) return;
+    const t = layer.transform;
+    this.updateLayer(layer.id, { transform: { ...t, scaleX: 1, scaleY: 1, rotation: 0 } }, "Reset transform");
+  }
+
+  // ---- view --------------------------------------------------------------------------
+
+  setView(view: ViewState): void {
+    this.fitting = false;
+    this._view = view;
+    this.requestRender();
+  }
+
+  zoomBy(factor: number, sx?: number, sy?: number): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.setView(zoomAt(this._view, factor, sx ?? w / 2, sy ?? h / 2));
+  }
+
+  /** Fits the whole document in the window (enlarging small images too). */
+  fitToWindow(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.setView(fitView(this.doc.width, this.doc.height, w, h, true));
+  }
+
+  actualSize(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.setView(centered(this.doc.width, this.doc.height, w, h, clampZoom(1)));
+  }
+
+  // ---- rendering ---------------------------------------------------------------------
+
   requestRender(): void {
+    this.emit();
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -115,87 +394,42 @@ export class Editor {
   render(): void {
     const gpu = this.gpu;
     if (!gpu || this.gl.isContextLost()) return;
-    const doc = this.doc;
-    const { clientWidth, clientHeight } = this.el.canvas;
-    this.view = fitView(doc.width, doc.height, clientWidth, clientHeight);
+    const doc = this.displayDoc;
+    const { clientWidth, clientHeight } = this.canvas;
+    const size = `${doc.width}x${doc.height}`;
+    if (size !== this.lastDocSize) {
+      this.lastDocSize = size;
+      this.fitting = true;
+    }
+    if (this.fitting) this._view = fitView(doc.width, doc.height, clientWidth, clientHeight);
     try {
       if (doc !== this.composited) {
         this.composited = doc;
         gpu.compositor.composite(doc);
       }
       this.renderError = "";
-      gpu.screen.draw(gpu.compositor.lastResult, this.view);
+      gpu.screen.draw(gpu.compositor.lastResult, this._view);
     } catch (err) {
       // e.g. not enough GPU memory for a huge canvas. Keep the app usable and say why.
       this.renderError = `Can't display this image: ${(err as Error).message}`;
-      gpu.screen.draw(null, this.view);
+      gpu.screen.draw(null, this._view);
     }
-    this.updateChrome();
+    this.emit();
   }
 
-  private updateChrome(): void {
-    const doc = this.doc;
-    const empty = isEmpty(doc);
-    this.el.hint.hidden = !empty;
-    const parts = empty
-      ? ["No image"]
-      : [`${doc.width} × ${doc.height}`, `${Math.round(this.view.zoom * 100)}%`, plural(doc.layers.length, "layer")];
-    if (this.history.undoLabel) parts.push(`Ctrl+Z: undo ${this.history.undoLabel.toLowerCase()}`);
-    if (this.message) parts.push(this.message);
-    if (this.renderError) parts.push(this.renderError);
-    this.el.status.textContent = parts.join("  ·  ");
-    this.el.status.dataset.layers = String(doc.layers.length);
+  private createGpu(): void {
+    this.gpu = {
+      compositor: new Compositor(this.gl, (id) => this.images.get(id)),
+      screen: new ScreenRenderer(this.gl, this.canvas),
+    };
   }
 
-  private bindKeys(): void {
-    window.addEventListener("keydown", (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const key = e.key.toLowerCase();
-      if (key === "o") {
-        e.preventDefault();
-        if (!e.repeat) void this.openFiles();
-      } else if (key === "z" && !e.shiftKey) {
-        e.preventDefault();
-        this.history.undo();
-      } else if (key === "y" || (key === "z" && e.shiftKey)) {
-        e.preventDefault();
-        this.history.redo();
-      }
-    });
+  private releaseImages(ids: readonly ImageId[]): void {
+    for (const id of ids) {
+      // Files in the Files panel keep their pixels so they can be placed again.
+      if (this.files.usesImage(id)) continue;
+      this.gpu?.compositor.releaseImage(id);
+      this.images.release(id);
+    }
   }
-
-  private bindDragAndDrop(): void {
-    let depth = 0;
-    const show = (on: boolean) => this.el.dropOverlay.classList.toggle("visible", on);
-    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
-
-    window.addEventListener("dragenter", (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth += 1;
-      show(true);
-    });
-    window.addEventListener("dragover", (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-    });
-    window.addEventListener("dragleave", (e) => {
-      if (!hasFiles(e)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) show(false);
-    });
-    window.addEventListener("drop", (e) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      depth = 0;
-      show(false);
-      // Non-image files are reported in the status bar by import().
-      void this.import(Array.from(e.dataTransfer?.files ?? []));
-    });
-  }
-}
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }

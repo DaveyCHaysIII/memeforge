@@ -48,6 +48,11 @@ export function hooks(page: Page) {
     addRawLayer: (img: RawImage, props?: LayerProps) => call("addRawLayer", img, props),
     readPixels: () => call("readPixels"),
     layerNames: () => call("layerNames"),
+    layer: (name: string) => call("layer", name),
+    selectedName: () => call("selectedName"),
+    view: () => call("view"),
+    fileNames: () => call("fileNames"),
+    undoDepth: () => call("undoDepth"),
     render: () => call("render"),
   };
 }
@@ -64,4 +69,40 @@ export async function toPng(page: Page, img: RawImage): Promise<Buffer> {
     return btoa(s);
   }, img);
   return Buffer.from(b64, "base64");
+}
+
+export interface UploadFile {
+  name: string;
+  mimeType: string;
+  buffer: Buffer;
+}
+
+export async function pngFile(page: Page, name: string, w: number, h: number, img?: RawImage): Promise<UploadFile> {
+  return { name, mimeType: "image/png", buffer: await toPng(page, img ?? gradient(w, h)) };
+}
+
+/** Opens files through Ctrl+O and the file dialog. */
+export async function openWithDialog(page: Page, files: UploadFile[]): Promise<void> {
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Control+o");
+  await (await chooser).setFiles(files);
+}
+
+/** Simulates dropping OS files onto an element. */
+export async function dropFiles(page: Page, testId: string, files: UploadFile[], at?: { x: number; y: number }): Promise<void> {
+  const payload = files.map((f) => ({ name: f.name, type: f.mimeType, b64: f.buffer.toString("base64") }));
+  await page.evaluate(
+    ({ testId, payload, at }) => {
+      const dt = new DataTransfer();
+      for (const f of payload) dt.items.add(new File([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], f.name, { type: f.type }));
+      const target = document.querySelector(`[data-testid="${testId}"]`)!;
+      const r = target.getBoundingClientRect();
+      const clientX = at ? r.left + at.x : r.left + r.width / 2;
+      const clientY = at ? r.top + at.y : r.top + r.height / 2;
+      target.dispatchEvent(new DragEvent("dragenter", { dataTransfer: dt, bubbles: true, clientX, clientY }));
+      target.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, clientX, clientY }));
+      target.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, clientX, clientY }));
+    },
+    { testId, payload, at },
+  );
 }

@@ -3,6 +3,7 @@
  * behind transparent areas, and the document scaled to fit.
  */
 import { compileProgram, FULLSCREEN_VS, uniforms, type RenderTarget, type Uniforms } from "./gl";
+import type { ViewState } from "./view";
 
 /** Neutral grey shown around the document. */
 export const SURROUND_RGB: readonly [number, number, number] = [0x3a / 255, 0x3c / 255, 0x41 / 255];
@@ -30,25 +31,6 @@ void main() {
   outColor = vec4(c.rgb + vec3(checker) * (1.0 - c.a), 1.0);
 }
 `;
-
-/** Padding (CSS px) kept around the document when fitting it to the window. */
-export const FIT_PADDING = 24;
-
-export interface ViewState {
-  /** Document px → CSS px. */
-  zoom: number;
-  /** CSS px position of the document's top-left corner inside the canvas element. */
-  offsetX: number;
-  offsetY: number;
-}
-
-/** Fits a document into a viewport, never enlarging past 100%. */
-export function fitView(docW: number, docH: number, viewW: number, viewH: number): ViewState {
-  if (docW <= 0 || docH <= 0) return { zoom: 1, offsetX: 0, offsetY: 0 };
-  const zoom = Math.min(1, (viewW - 2 * FIT_PADDING) / docW, (viewH - 2 * FIT_PADDING) / docH);
-  const z = Math.max(zoom, 0.01);
-  return { zoom: z, offsetX: (viewW - docW * z) / 2, offsetY: (viewH - docH * z) / 2 };
-}
 
 export class ScreenRenderer {
   private readonly program: WebGLProgram;
@@ -107,6 +89,8 @@ export class ScreenRenderer {
       } else {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       }
+      // Zoomed far in, show crisp pixels rather than a blur.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, view.zoom * dpr >= 2 ? gl.NEAREST : gl.LINEAR);
       gl.uniform1i(this.u.u_doc!, 0);
       gl.uniform2f(this.u.u_docSize!, doc.width, doc.height);
       gl.uniform2f(this.u.u_offset!, view.offsetX * dpr, view.offsetY * dpr);

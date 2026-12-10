@@ -2,6 +2,7 @@ import {
   findLayer,
   insertLayer,
   layerIndex,
+  moveLayer,
   removeLayer,
   resizeCanvas,
   updateLayer,
@@ -57,13 +58,13 @@ export function updateLayerCommand(id: LayerId, patch: LayerPatch, label = "Chan
 }
 
 /**
- * Places an imported image as a new top layer. If the document is still empty,
- * the canvas takes the image's size first. The layer is centred on the canvas.
+ * Places an image as a new top layer. If the document is still empty, the canvas takes
+ * the image's size first. The layer is centred on `at`, or on the canvas.
  */
-export function importImageCommand(layer: Omit<Layer, "transform">): Command {
+export function importImageCommand(layer: Omit<Layer, "transform">, at?: { x: number; y: number }): Command {
   let previousSize: { width: number; height: number } | undefined;
   return {
-    label: "Import image",
+    label: "Place image",
     introduces: [layer.imageId],
     apply: (doc) => {
       previousSize = { width: doc.width, height: doc.height };
@@ -71,13 +72,45 @@ export function importImageCommand(layer: Omit<Layer, "transform">): Command {
       if (doc.layers.length === 0 && (doc.width === 0 || doc.height === 0)) {
         next = resizeCanvas(next, layer.width, layer.height);
       }
-      return insertLayer(next, { ...layer, transform: centeredTransform(next.width, next.height) } as Layer);
+      // The first image fills the new canvas exactly, wherever it was dropped.
+      const sized = next !== doc;
+      const transform =
+        at && !sized ? { ...centeredTransform(0, 0), x: at.x, y: at.y } : centeredTransform(next.width, next.height);
+      return insertLayer(next, { ...layer, transform } as Layer);
     },
     revert: (doc) => {
       const next = removeLayer(doc, layer.id);
       if (!previousSize) return next;
       return { ...next, width: previousSize.width, height: previousSize.height };
     },
+  };
+}
+
+/** Copies a layer, puts the copy directly above it and offsets it slightly. */
+export function duplicateLayerCommand(id: LayerId, newId: LayerId): Command {
+  return {
+    label: "Duplicate layer",
+    apply: (doc) => {
+      const layer = findLayer(doc, id);
+      if (!layer) throw new Error(`No layer ${id}`);
+      const t = layer.transform;
+      const copy: Layer = { ...layer, id: newId, name: `${layer.name} copy`, transform: { ...t, x: t.x + 10, y: t.y + 10 } };
+      return insertLayer(doc, copy, layerIndex(doc, id) + 1);
+    },
+    revert: (doc) => removeLayer(doc, newId),
+  };
+}
+
+/** Moves a layer to a new position in the stack (index counts from the bottom). */
+export function reorderLayerCommand(id: LayerId, toIndex: number): Command {
+  let from = -1;
+  return {
+    label: "Reorder layers",
+    apply: (doc) => {
+      from = layerIndex(doc, id);
+      return moveLayer(doc, id, toIndex);
+    },
+    revert: (doc) => moveLayer(doc, id, from),
   };
 }
 

@@ -30,7 +30,7 @@ Before opening a PR, all of these must pass: lint, typecheck, test, e2e, clippy.
 - `src/render/` draws the model. The viewport and export share **one** render path.
 - `src/tools/` are small state machines: pointer events in, commands out. Tools never draw
   pixels into the document directly.
-- `src/ui/` never touches pixels.
+- `src/ui/` is Preact (see docs/adr/0004). It reads Editor state and calls Editor methods; it never touches pixels.
 - `src/platform/` is the only place that may import `@tauri-apps/*`. It has a browser
   implementation so Playwright can test everything without Tauri.
 - Rust (`src-tauri/`) only does OS work: dialogs, files, clipboard. No image processing.

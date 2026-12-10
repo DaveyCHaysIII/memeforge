@@ -3,7 +3,9 @@ import { History } from "../../src/commands/history";
 import {
   addLayerCommand,
   compositeCommand,
+  duplicateLayerCommand,
   importImageCommand,
+  reorderLayerCommand,
   removeLayerCommand,
   updateLayerCommand,
 } from "../../src/commands/layer-commands";
@@ -94,9 +96,9 @@ describe("History", () => {
   it("exposes labels for the undo/redo UI", () => {
     const h = new History(EMPTY_DOC);
     h.execute(importImageCommand(bare));
-    expect(h.undoLabel).toBe("Import image");
+    expect(h.undoLabel).toBe("Place image");
     h.undo();
-    expect(h.redoLabel).toBe("Import image");
+    expect(h.redoLabel).toBe("Place image");
   });
 });
 
@@ -175,5 +177,72 @@ describe("image release", () => {
     h.undo();
     h.reset(EMPTY_DOC);
     expect(released.sort()).toEqual(["img-a", "img-b"]);
+  });
+});
+
+describe("placement, duplicate, reorder", () => {
+  const { transform: _p, ...small } = layer("p", 40, 20);
+
+  it("places a later image centred on the given point", () => {
+    const h = new History(EMPTY_DOC);
+    h.execute(importImageCommand(bare));
+    h.execute(importImageCommand(small, { x: 100, y: 50 }));
+    expect(h.doc.layers[1]?.transform).toMatchObject({ x: 100, y: 50 });
+  });
+
+  it("the first image fills the canvas even when dropped off-centre", () => {
+    const h = new History(EMPTY_DOC);
+    h.execute(importImageCommand(bare, { x: 5, y: 5 }));
+    expect(h.doc.layers[0]?.transform).toMatchObject({ x: 320, y: 240 });
+  });
+
+  it("duplicates above the original with an offset, and undoes", () => {
+    const base = insertLayer(insertLayer(EMPTY_DOC, layer("a")), layer("b"));
+    const h = new History(base);
+    h.execute(duplicateLayerCommand("a", "a2"));
+    expect(h.doc.layers.map((l) => l.id)).toEqual(["a", "a2", "b"]);
+    expect(h.doc.layers[1]).toMatchObject({ name: "a copy", transform: { x: 10, y: 10 } });
+    h.undo();
+    expect(h.doc.layers.map((l) => l.id)).toEqual(["a", "b"]);
+  });
+
+  it("reorders and restores the original position on undo", () => {
+    const base = ["a", "b", "c"].reduce((d, id) => insertLayer(d, layer(id)), EMPTY_DOC);
+    const h = new History(base);
+    h.execute(reorderLayerCommand("a", 2));
+    expect(h.doc.layers.map((l) => l.id)).toEqual(["b", "c", "a"]);
+    h.undo();
+    expect(h.doc.layers.map((l) => l.id)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("coalescing", () => {
+  const nudge = (dx: number) => updateLayerCommand("a", { opacity: dx });
+
+  it("merges consecutive commands with the same key into one undo step", () => {
+    const h = new History(insertLayer(EMPTY_DOC, layer("a")));
+    h.execute(nudge(0.9), "k");
+    h.execute(nudge(0.8), "k");
+    h.execute(nudge(0.7), "k");
+    expect(h.doc.layers[0]?.opacity).toBe(0.7);
+    h.undo();
+    expect(h.doc.layers[0]?.opacity).toBe(1);
+    expect(h.canUndo).toBe(false);
+    h.redo();
+    expect(h.doc.layers[0]?.opacity).toBe(0.7);
+  });
+
+  it("does not merge across a different key, an undo, or breakCoalescing", () => {
+    const h = new History(insertLayer(EMPTY_DOC, layer("a")));
+    h.execute(nudge(0.9), "k");
+    h.execute(nudge(0.8), "other");
+    h.execute(nudge(0.7), "k");
+    h.breakCoalescing();
+    h.execute(nudge(0.6), "k");
+    h.undo();
+    expect(h.doc.layers[0]?.opacity).toBe(0.7);
+    h.undo();
+    h.undo();
+    expect(h.doc.layers[0]?.opacity).toBe(0.9);
   });
 });
