@@ -25,7 +25,8 @@ jobs:
         run: npm run qa:check -- attached --base origin/${{ github.base_ref }}
       - name: Skipped (no-qa label)
         if: ${{ contains(github.event.pull_request.labels.*.name, 'no-qa') }}
-        run: echo "## QA tasks attached: skipped by the no-qa label" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "## QA tasks attached: skipped by the no-qa label" >> "$GITHUB_STEP_SUMMARY"
 
   source-is-dev:
     name: source-is-dev
