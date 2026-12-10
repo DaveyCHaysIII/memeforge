@@ -1,0 +1,245 @@
+/**
+ * WebGL2 compositor: draws a Doc into an offscreen render target, one full-canvas
+ * pass per layer, ping-ponging between two targets. Colours stay premultiplied
+ * throughout. The CPU reference in reference.ts mirrors this file.
+ */
+import type { Doc, ImageId, Layer } from "../model/document";
+import { invert, layerToDoc } from "../model/transform";
+import { BLEND_GLSL, BLEND_INDEX } from "./blend";
+import {
+  compileProgram,
+  createRenderTarget,
+  createTexture,
+  deleteRenderTarget,
+  FULLSCREEN_VS,
+  uniforms,
+  type RenderTarget,
+  type Uniforms,
+} from "./gl";
+import { premultiply, type RgbaImage } from "./pixels";
+
+/** Pixels for a layer: a decoded bitmap (already premultiplied) or raw straight-alpha RGBA. */
+export type LayerSource = ImageBitmap | RgbaImage;
+
+export type SourceLookup = (id: ImageId) => LayerSource | undefined;
+
+const LAYER_FS = /* glsl */ `#version 300 es
+precision highp float;
+uniform sampler2D u_dst;
+uniform sampler2D u_src;
+uniform mat3 u_docToLocal;
+uniform vec2 u_srcSize;
+uniform vec2 u_layerScale; // |scaleX|, |scaleY|: converts layer px to canvas px
+uniform float u_opacity;
+uniform int u_blendMode;
+out vec4 outColor;
+${BLEND_GLSL}
+void main() {
+  vec4 dst = texelFetch(u_dst, ivec2(gl_FragCoord.xy), 0);
+  vec2 local = (u_docToLocal * vec3(gl_FragCoord.xy, 1.0)).xy;
+  // Distance to the nearest layer edge in canvas px gives a one-pixel anti-aliased edge.
+  vec2 edge = min(local, u_srcSize - local) * u_layerScale;
+  float cov = clamp(min(edge.x, edge.y) + 0.5, 0.0, 1.0);
+  if (cov <= 0.0) { outColor = dst; return; }
+  vec4 src = texture(u_src, local / u_srcSize) * (cov * u_opacity);
+  outColor = compositePremul(u_blendMode, dst, src);
+}
+`;
+
+/** Converts premultiplied to straight 8-bit for readback/export. */
+const UNPREMULTIPLY_FS = /* glsl */ `#version 300 es
+precision highp float;
+uniform sampler2D u_src;
+out vec4 outColor;
+void main() {
+  vec4 c = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0);
+  outColor = c.a > 0.0 ? vec4(clamp(c.rgb / c.a, 0.0, 1.0), clamp(c.a, 0.0, 1.0)) : vec4(0.0);
+}
+`;
+
+/** Above this many canvas pixels (4096 × 4096), accumulate in 8-bit to save GPU memory. */
+export const HALF_FLOAT_MAX_PIXELS = 4096 * 4096;
+
+interface CachedTexture {
+  texture: WebGLTexture;
+  source: LayerSource;
+}
+
+export class Compositor {
+  private readonly layerProgram: WebGLProgram;
+  private readonly layerU: Uniforms;
+  private readonly unpremulProgram: WebGLProgram;
+  private readonly unpremulU: Uniforms;
+  private readonly vao: WebGLVertexArrayObject;
+  private readonly halfFloat: boolean;
+  private readonly textures = new Map<ImageId, CachedTexture>();
+  private targets: [RenderTarget, RenderTarget] | null = null;
+  private result: RenderTarget | null = null;
+  readonly maxTextureSize: number;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly lookup: SourceLookup,
+  ) {
+    this.layerProgram = compileProgram(gl, FULLSCREEN_VS, LAYER_FS);
+    this.layerU = uniforms(gl, this.layerProgram, [
+      "u_dst",
+      "u_src",
+      "u_docToLocal",
+      "u_srcSize",
+      "u_layerScale",
+      "u_opacity",
+      "u_blendMode",
+    ]);
+    this.unpremulProgram = compileProgram(gl, FULLSCREEN_VS, UNPREMULTIPLY_FS);
+    this.unpremulU = uniforms(gl, this.unpremulProgram, ["u_src"]);
+    const vao = gl.createVertexArray();
+    if (!vao) throw new Error("createVertexArray failed");
+    this.vao = vao;
+    // Half-float accumulation avoids banding when many layers stack. Fall back to 8-bit.
+    this.halfFloat = !!gl.getExtension("EXT_color_buffer_float");
+    this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+  }
+
+  /** Renders `doc` and returns the premultiplied result, or null for an empty document. */
+  composite(doc: Doc): RenderTarget | null {
+    const { gl } = this;
+    if (doc.width === 0 || doc.height === 0) return (this.result = null);
+    let [a, b] = this.ensureTargets(doc.width, doc.height);
+
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    gl.viewport(0, 0, doc.width, doc.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, a.framebuffer);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.useProgram(this.layerProgram);
+    gl.uniform1i(this.layerU.u_dst!, 0);
+    gl.uniform1i(this.layerU.u_src!, 1);
+
+    for (const layer of doc.layers) {
+      if (!layer.visible || layer.opacity <= 0) continue;
+      const tex = this.textureFor(layer);
+      if (!tex) continue;
+      this.drawLayer(layer, tex, a, b);
+      [a, b] = [b, a];
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindVertexArray(null);
+    return (this.result = a);
+  }
+
+  /** The target from the last composite() call. */
+  get lastResult(): RenderTarget | null {
+    return this.result;
+  }
+
+  /** Composites `doc` and reads it back as straight-alpha RGBA, rows top to bottom. */
+  readPixels(doc: Doc): RgbaImage {
+    const { gl } = this;
+    const src = this.composite(doc);
+    if (!src) return { width: 0, height: 0, data: new Uint8Array(0) };
+    const out = createRenderTarget(gl, src.width, src.height, gl.RGBA8);
+    try {
+      gl.bindVertexArray(this.vao);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, out.framebuffer);
+      gl.viewport(0, 0, out.width, out.height);
+      gl.useProgram(this.unpremulProgram);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, src.texture);
+      gl.uniform1i(this.unpremulU.u_src!, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const data = new Uint8Array(out.width * out.height * 4);
+      gl.readPixels(0, 0, out.width, out.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      return { width: out.width, height: out.height, data };
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      deleteRenderTarget(gl, out);
+    }
+  }
+
+  /** Deletes the GPU texture for an image that is no longer needed. */
+  releaseImage(id: ImageId): void {
+    const t = this.textures.get(id);
+    if (!t) return;
+    this.gl.deleteTexture(t.texture);
+    this.textures.delete(id);
+  }
+
+  private drawLayer(layer: Layer, tex: WebGLTexture, from: RenderTarget, to: RenderTarget): void {
+    const { gl } = this;
+    const m = invert(layerToDoc(layer.transform, layer.width, layer.height));
+    // GLSL mat3 is column-major.
+    const mat3 = new Float32Array([m[0], m[3], 0, m[1], m[4], 0, m[2], m[5], 1]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, from.texture);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniformMatrix3fv(this.layerU.u_docToLocal!, false, mat3);
+    gl.uniform2f(this.layerU.u_srcSize!, layer.width, layer.height);
+    gl.uniform2f(this.layerU.u_layerScale!, Math.abs(layer.transform.scaleX), Math.abs(layer.transform.scaleY));
+    gl.uniform1f(this.layerU.u_opacity!, layer.opacity);
+    gl.uniform1i(this.layerU.u_blendMode!, BLEND_INDEX[layer.blendMode]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  private textureFor(layer: Layer): WebGLTexture | undefined {
+    const source = this.lookup(layer.imageId);
+    if (!source) return undefined;
+    const cached = this.textures.get(layer.imageId);
+    if (cached && cached.source === source) return cached.texture;
+    if (cached) this.gl.deleteTexture(cached.texture);
+
+    const { gl } = this;
+    const texture = createTexture(gl);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    if (source instanceof ImageBitmap) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    } else {
+      const p = premultiply(source);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, p.width, p.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, p.data);
+    }
+    this.textures.set(layer.imageId, { texture, source });
+    return texture;
+  }
+
+  private ensureTargets(width: number, height: number): [RenderTarget, RenderTarget] {
+    const { gl } = this;
+    const t = this.targets;
+    if (t && t[0].width === width && t[0].height === height) return t;
+    if (t) t.forEach((x) => deleteRenderTarget(gl, x));
+    this.targets = null;
+    this.result = null;
+
+    // Half-float avoids banding but doubles memory, so only use it up to HALF_FLOAT_MAX_PIXELS.
+    // If an allocation fails anyway, fall back to 8-bit before giving up.
+    const formats = this.halfFloat && width * height <= HALF_FLOAT_MAX_PIXELS ? [gl.RGBA16F, gl.RGBA8] : [gl.RGBA8];
+    let lastError: unknown;
+    for (const format of formats) {
+      let first: RenderTarget | undefined;
+      try {
+        first = createRenderTarget(gl, width, height, format);
+        this.targets = [first, createRenderTarget(gl, width, height, format)];
+        return this.targets;
+      } catch (err) {
+        if (first) deleteRenderTarget(gl, first);
+        lastError = err;
+      }
+    }
+    throw lastError;
+  }
+
+  dispose(): void {
+    const { gl } = this;
+    this.targets?.forEach((x) => deleteRenderTarget(gl, x));
+    this.textures.forEach((t) => gl.deleteTexture(t.texture));
+    this.textures.clear();
+    gl.deleteProgram(this.layerProgram);
+    gl.deleteProgram(this.unpremulProgram);
+    gl.deleteVertexArray(this.vao);
+  }
+}

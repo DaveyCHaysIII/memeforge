@@ -1,0 +1,123 @@
+import { expect, test } from "@playwright/test";
+import { BLEND_MODES, EMPTY_DOC, insertLayer, resizeCanvas, type Doc, type ImageLayer } from "../../src/model/document";
+import { maxChannelDiff, type RgbaImage } from "../../src/render/pixels";
+import { referenceComposite } from "../../src/render/reference";
+import { gradient, hooks, openApp, rings, solid, toPng, type RawImage } from "./helpers/fixtures";
+
+interface FixtureLayer {
+  image: RawImage;
+  props: Pick<ImageLayer, "transform"> & Partial<Pick<ImageLayer, "opacity" | "blendMode" | "visible">>;
+}
+
+/** Builds the same document in the page (GPU) and in Node (CPU reference). */
+async function renderBoth(page: import("@playwright/test").Page, w: number, h: number, layers: FixtureLayer[]) {
+  const api = hooks(page);
+  await api.newDocument(w, h);
+  let doc: Doc = resizeCanvas(EMPTY_DOC, w, h);
+  const images = new Map<string, RgbaImage>();
+  for (const [i, l] of layers.entries()) {
+    await api.addRawLayer(l.image, l.props);
+    const id = `L${i}`;
+    images.set(id, { width: l.image.width, height: l.image.height, data: Uint8Array.from(l.image.data) });
+    doc = insertLayer(doc, {
+      kind: "image",
+      id,
+      name: id,
+      imageId: id,
+      width: l.image.width,
+      height: l.image.height,
+      visible: l.props.visible ?? true,
+      opacity: l.props.opacity ?? 1,
+      blendMode: l.props.blendMode ?? "normal",
+      transform: l.props.transform,
+    });
+  }
+  const gpu = await api.readPixels();
+  const cpu = referenceComposite(doc, images);
+  return { gpu: { ...gpu, data: Uint8Array.from(gpu.data) }, cpu };
+}
+
+const at = (x: number, y: number, scale = 1, rotation = 0) => ({ x, y, scaleX: scale, scaleY: scale, rotation });
+
+test.beforeEach(async ({ page }) => openApp(page));
+
+for (const mode of BLEND_MODES) {
+  test(`GPU matches CPU reference: ${mode}, aligned`, async ({ page }) => {
+    const { gpu, cpu } = await renderBoth(page, 48, 32, [
+      { image: gradient(48, 32), props: { transform: at(24, 16) } },
+      { image: rings(24), props: { transform: at(30, 14), blendMode: mode, opacity: 0.8 } },
+    ]);
+    expect(maxChannelDiff(gpu, cpu)).toBeLessThanOrEqual(1);
+  });
+}
+
+test("GPU matches CPU reference: scaled, rotated and translucent layers", async ({ page }) => {
+  const { gpu, cpu } = await renderBoth(page, 64, 64, [
+    { image: solid(8, 8, [255, 255, 255, 255]), props: { transform: at(32, 32, 8) } },
+    { image: gradient(20, 12, 200), props: { transform: at(30, 34, 1.7, 0.5), blendMode: "multiply" } },
+    { image: rings(16), props: { transform: at(40, 22, 1.3, -0.3), opacity: 0.6, blendMode: "screen" } },
+    { image: solid(4, 4, [255, 0, 0, 255]), props: { transform: at(10, 10), visible: false } },
+  ]);
+  // Bilinear filtering precision differs slightly between GPUs.
+  expect(maxChannelDiff(gpu, cpu)).toBeLessThanOrEqual(3);
+});
+
+test("golden: composited fixture document", async ({ page }) => {
+  const api = hooks(page);
+  await api.newDocument(96, 64);
+  await api.addRawLayer(gradient(96, 64), { transform: at(48, 32) });
+  await api.addRawLayer(rings(40), { transform: at(30, 30, 1, 0.3), blendMode: "overlay" });
+  await api.addRawLayer(rings(30), { transform: at(70, 36), opacity: 0.5 });
+  expect(await toPng(page, await api.readPixels())).toMatchSnapshot("composite.png");
+});
+
+test("golden: viewport shows the document over a checkerboard inside the surround", async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 300 });
+  const api = hooks(page);
+  await api.newDocument(200, 120);
+  await api.addRawLayer(rings(100), { transform: at(100, 60) });
+  await api.render();
+  await expect(page.getByTestId("canvas")).toHaveScreenshot("viewport.png");
+});
+
+test("recovers from a lost WebGL context", async ({ page }) => {
+  const api = hooks(page);
+  await api.newDocument(8, 8);
+  await api.addRawLayer(solid(8, 8, [0, 255, 0, 255]), { transform: at(4, 4) });
+  await page.evaluate(async () => {
+    const gl = document.querySelector("canvas")!.getContext("webgl2")!;
+    const ext = gl.getExtension("WEBGL_lose_context")!;
+    const restored = new Promise((r) => gl.canvas.addEventListener("webglcontextrestored", r, { once: true }));
+    ext.loseContext();
+    await new Promise((r) => setTimeout(r, 50));
+    ext.restoreContext();
+    await restored;
+  });
+  const px = await api.readPixels();
+  expect(px.data.slice(0, 4)).toEqual([0, 255, 0, 255]);
+  await expect(page.getByTestId("status")).not.toContainText("Graphics reset");
+});
+
+test("zoomed-out view averages detail instead of aliasing", async ({ page }) => {
+  await page.setViewportSize({ width: 300, height: 260 });
+  const api = hooks(page);
+  await api.newDocument(1024, 1024);
+  // One-pixel black/white stripes: averaged they are mid-grey, aliased they show bands.
+  const stripes = { width: 1024, height: 4, data: Array.from({ length: 1024 * 4 }, (_, i) => ((i % 1024) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255])).flat() };
+  await api.addRawLayer(stripes, { transform: { x: 512, y: 512, scaleX: 1, scaleY: 256, rotation: 0 } });
+  await api.render();
+  const shot = await page.getByTestId("canvas").screenshot();
+  const spread = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${b64}`;
+    await img.decode();
+    const c = new OffscreenCanvas(img.width, img.height);
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const row = g.getImageData(Math.floor(img.width * 0.3), Math.floor(img.height / 2), Math.floor(img.width * 0.4), 1).data;
+    let min = 255, max = 0;
+    for (let i = 0; i < row.length; i += 4) { min = Math.min(min, row[i]!); max = Math.max(max, row[i]!); }
+    return max - min;
+  }, shot.toString("base64"));
+  expect(spread).toBeLessThan(40);
+});

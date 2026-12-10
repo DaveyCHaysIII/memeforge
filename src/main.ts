@@ -1,21 +1,33 @@
-import { createViewport } from "./render/viewport";
+import { Editor } from "./app/editor";
+import { installTestHooks } from "./app/test-hooks";
 
-// M0: an empty working surface backed by WebGL2. Panels and tools arrive in M2.
 function boot(root: HTMLElement): void {
   root.innerHTML = `
     <div class="shell">
-      <main class="viewport" data-testid="viewport"><canvas data-testid="canvas"></canvas></main>
+      <main class="viewport" data-testid="viewport">
+        <canvas data-testid="canvas"></canvas>
+        <div class="hint" data-testid="empty-hint">
+          <p class="hint-title">Drop images here</p>
+          <p>or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open files</p>
+        </div>
+        <div class="drop-overlay" data-testid="drop-overlay"><p>Drop to add as layers</p></div>
+      </main>
       <footer class="status" data-testid="status"></footer>
     </div>`;
 
-  const canvas = root.querySelector<HTMLCanvasElement>("canvas")!;
-  const status = root.querySelector<HTMLElement>(".status")!;
+  const q = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel)!;
+  const status = q<HTMLElement>(".status");
 
   try {
-    const viewport = createViewport(canvas);
-    status.textContent = `MemeForge ${__APP_VERSION__} · WebGL2 ready`;
+    const editor = new Editor({
+      canvas: q<HTMLCanvasElement>("canvas"),
+      viewport: q<HTMLElement>(".viewport"),
+      status,
+      hint: q<HTMLElement>(".hint"),
+      dropOverlay: q<HTMLElement>(".drop-overlay"),
+    });
+    installTestHooks(editor);
     status.dataset.gl = "ok";
-    new ResizeObserver(() => viewport.render()).observe(canvas);
   } catch (err) {
     status.textContent = `MemeForge ${__APP_VERSION__} · ${(err as Error).message}`;
     status.dataset.gl = "error";
