@@ -129,6 +129,11 @@ function LayerRow({ editor, layer, selected, dropTarget, onDragOverRow, onDropRo
           {layer.name}
         </span>
       )}
+      {layer.cutout && (
+        <span class="cut-badge" data-testid="cutout-badge" title="Has a cut-out">
+          ✂
+        </span>
+      )}
       {layer.blendMode !== "normal" && <span class="badge">{layer.blendMode}</span>}
     </li>
   );

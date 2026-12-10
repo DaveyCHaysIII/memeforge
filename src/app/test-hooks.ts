@@ -4,6 +4,7 @@
  * UI can already do.
  */
 import { addLayerCommand } from "../commands/layer-commands";
+import type { Cutout } from "../model/cutout";
 import { EMPTY_DOC, resizeCanvas, type ImageLayer } from "../model/document";
 import type { Editor } from "./editor";
 import { newId } from "./images";
@@ -15,7 +16,7 @@ export interface RawImage {
   data: number[];
 }
 
-export type LayerProps = Partial<Pick<ImageLayer, "name" | "opacity" | "blendMode" | "visible" | "transform">>;
+export type LayerProps = Partial<Pick<ImageLayer, "name" | "opacity" | "blendMode" | "visible" | "transform" | "cutout">>;
 
 export interface LayerInfo {
   name: string;
@@ -25,12 +26,16 @@ export interface LayerInfo {
   transform: { x: number; y: number; scaleX: number; scaleY: number; rotation: number };
   width: number;
   height: number;
+  cutout?: Cutout;
 }
 
 export interface TestHooks {
   newDocument(width: number, height: number): void;
   addRawLayer(image: RawImage, props?: LayerProps): string;
-  readPixels(): RawImage;
+  /** The composited document; with `preview`, what is on screen (including a drag in progress). */
+  readPixels(preview?: boolean): RawImage;
+  /** The GPU mask for a cut-out on a layer of this size, one byte per pixel. */
+  readMask(cutout: Cutout, width: number, height: number): RawImage;
   /** Bottom to top. */
   layerNames(): string[];
   layer(name: string): LayerInfo | undefined;
@@ -58,6 +63,7 @@ export function installTestHooks(editor: Editor): void {
         visible: props.visible ?? true,
         opacity: props.opacity ?? 1,
         blendMode: props.blendMode ?? "normal",
+        ...(props.cutout ? { cutout: props.cutout } : {}),
         transform: props.transform ?? {
           x: editor.doc.width / 2,
           y: editor.doc.height / 2,
@@ -69,9 +75,13 @@ export function installTestHooks(editor: Editor): void {
       editor.history.execute(addLayerCommand(layer));
       return id;
     },
-    readPixels() {
-      const img = editor.compositor.readPixels(editor.doc);
+    readPixels(preview = false) {
+      const img = editor.compositor.readPixels(preview ? editor.displayDoc : editor.doc);
       return { width: img.width, height: img.height, data: Array.from(img.data) };
+    },
+    readMask(cutout, width, height) {
+      const m = editor.compositor.readMask(cutout, width, height);
+      return { width: m.width, height: m.height, data: Array.from(m.data) };
     },
     layerNames() {
       return editor.doc.layers.map((l) => l.name);

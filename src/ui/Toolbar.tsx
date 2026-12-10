@@ -1,4 +1,5 @@
 import { TOOLS, type Editor } from "../app/editor";
+import { MAX_FEATHER } from "../model/cutout";
 import { Icon } from "./icons";
 
 export function Toolbar({ editor }: { editor: Editor }) {
@@ -37,7 +38,49 @@ export function Toolbar({ editor }: { editor: Editor }) {
             </button>
           </>
         )}
+        {editor.tool === "scissors" && <ScissorsOptions editor={editor} />}
       </div>
     </header>
+  );
+}
+
+function ScissorsOptions({ editor }: { editor: Editor }) {
+  const layer = editor.selectedLayer;
+  const cutout = layer?.cutout;
+  return (
+    <>
+      <label class="opt-field" title="Soft edge width, in layer pixels">
+        <span>Feather</span>
+        <input
+          type="range"
+          min="0"
+          max={MAX_FEATHER}
+          step="1"
+          value={cutout?.feather ?? 0}
+          disabled={!cutout}
+          data-testid="feather-slider"
+          onPointerDown={() => editor.breakCoalescing()}
+          onInput={(e) => editor.setFeather(Number(e.currentTarget.value), false)}
+          onChange={(e) => editor.setFeather(Number(e.currentTarget.value), true)}
+        />
+        <output data-testid="feather-value">{cutout?.feather ?? 0}px</output>
+      </label>
+      <label class="opt-field" title="Keep the outside of the shape instead">
+        <input
+          type="checkbox"
+          checked={cutout?.invert ?? false}
+          disabled={!cutout}
+          data-testid="invert-cutout"
+          onChange={(e) => editor.setCutoutInverted(e.currentTarget.checked)}
+        />
+        <span>Invert</span>
+      </label>
+      <button class="opt text" disabled={!cutout} data-testid="crop-cutout" title="Trim the layer to the cut-out" onClick={() => void editor.cropToCutout()}>
+        Crop to cut-out
+      </button>
+      <button class="opt text" disabled={!cutout} data-testid="remove-cutout" title="Show the whole image again" onClick={() => editor.removeCutout()}>
+        Remove cut-out
+      </button>
+    </>
   );
 }

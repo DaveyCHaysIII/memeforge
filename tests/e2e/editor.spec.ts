@@ -62,9 +62,11 @@ test.describe("layout", () => {
     await openApp(page);
     for (const t of ["move", "scissors", "brush", "eraser", "text", "crop", "eyedropper"])
       await expect(page.getByTestId(`tool-${t}`)).toBeVisible();
-    await page.getByTestId("tool-scissors").click({ force: true }); // aria-disabled, but still clickable
-    await expect(page.getByTestId("status")).toContainText("Scissors arrives in M3");
+    await page.getByTestId("tool-brush").click({ force: true }); // aria-disabled, but still clickable
+    await expect(page.getByTestId("status")).toContainText("Brush arrives in M3b");
     await expect(page.getByTestId("tool-move")).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("tool-scissors").click();
+    await expect(page.getByTestId("tool-scissors")).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("t");
     await expect(page.getByTestId("status")).toContainText("Text arrives in M5");
   });

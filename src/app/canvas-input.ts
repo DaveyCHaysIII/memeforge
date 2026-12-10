@@ -71,7 +71,14 @@ export function attachCanvasInput(
       setCursor();
       return;
     }
-    if (e.button !== 0 || editor.tool !== "move") return;
+    if (e.button !== 0) return;
+    if (editor.tool === "scissors") {
+      toolPointer = e.pointerId;
+      area.setPointerCapture(e.pointerId);
+      editor.scissors.pointerDown(local(e), { shift: e.shiftKey, alt: e.altKey });
+      return;
+    }
+    if (editor.tool !== "move") return;
     const handle = (e.target as Element).closest<HTMLElement | SVGElement>("[data-handle]")?.dataset.handle as
       | HandleId
       | undefined;
@@ -85,9 +92,15 @@ export function attachCanvasInput(
       editor.setView(panBy(editor.view, e.clientX - pan.x, e.clientY - pan.y));
       pan.x = e.clientX;
       pan.y = e.clientY;
+    } else if (editor.tool === "scissors") {
+      // Hover too, for the rubber-band line to the cursor.
+      if (toolPointer === null || e.pointerId === toolPointer) editor.scissors.pointerMove(local(e));
     } else if (e.pointerId === toolPointer) {
       moveTool.pointerMove(docPoint(e), e.shiftKey);
     }
+  };
+  const onPointerLeave = () => {
+    if (editor.tool === "scissors" && toolPointer === null) editor.scissors.pointerMove(null);
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -96,7 +109,8 @@ export function attachCanvasInput(
       setCursor();
     } else if (e.pointerId === toolPointer) {
       toolPointer = null;
-      moveTool.pointerUp();
+      if (editor.tool === "scissors") editor.scissors.pointerUp();
+      else moveTool.pointerUp();
     }
   };
 
@@ -107,7 +121,9 @@ export function attachCanvasInput(
       setCursor();
     } else if (e.pointerId === toolPointer) {
       toolPointer = null;
-      moveTool.cancel();
+      // A freehand stroke keeps what was drawn; a point drag is dropped.
+      if (editor.tool === "scissors") editor.scissors.lostPointer();
+      else moveTool.cancel();
     }
   };
 
@@ -196,6 +212,7 @@ export function attachCanvasInput(
   area.addEventListener("pointerup", onPointerUp);
   area.addEventListener("pointercancel", onPointerUp);
   area.addEventListener("lostpointercapture", onLostCapture);
+  area.addEventListener("pointerleave", onPointerLeave);
   area.addEventListener("dragenter", onDragEnter);
   area.addEventListener("dragover", onDragOver);
   area.addEventListener("dragleave", onDragLeave);
@@ -220,6 +237,7 @@ export function attachCanvasInput(
       area.removeEventListener("pointerup", onPointerUp);
       area.removeEventListener("pointercancel", onPointerUp);
       area.removeEventListener("lostpointercapture", onLostCapture);
+      area.removeEventListener("pointerleave", onPointerLeave);
       area.removeEventListener("dragenter", onDragEnter);
       area.removeEventListener("dragover", onDragOver);
       area.removeEventListener("dragleave", onDragLeave);

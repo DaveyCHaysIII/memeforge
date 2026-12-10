@@ -6,6 +6,7 @@
 import type { Doc, ImageId } from "../model/document";
 import { apply, invert, layerToDoc } from "../model/transform";
 import { compositePixel, type Rgba } from "./blend";
+import { referenceMask, sampleGray } from "./mask-reference";
 import { premultiply, type RgbaImage } from "./pixels";
 
 /** Bilinear sample of a premultiplied image at normalised (u, v), clamped to the edge, like GL_LINEAR. */
@@ -49,6 +50,8 @@ export function referenceComposite(doc: Doc, images: ReadonlyMap<ImageId, RgbaIm
     const toLocal = invert(layerToDoc(layer.transform, layer.width, layer.height));
     const sx = Math.abs(layer.transform.scaleX);
     const sy = Math.abs(layer.transform.scaleY);
+    const mask = layer.cutout ? referenceMask(layer.cutout, layer.width, layer.height) : null;
+    const invertMask = layer.cutout?.invert ?? false;
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -57,7 +60,9 @@ export function referenceComposite(doc: Doc, images: ReadonlyMap<ImageId, RgbaIm
         const cov = Math.min(1, Math.max(0, edge + 0.5));
         if (cov <= 0) continue;
         const s = sampleLinear(src, lx / layer.width, ly / layer.height);
-        const k = cov * layer.opacity;
+        let m = mask ? sampleGray(mask, lx / layer.width, ly / layer.height) : 1;
+        if (invertMask) m = 1 - m;
+        const k = cov * m * layer.opacity;
         const o = (y * width + x) * 4;
         const dst: Rgba = [acc[o]!, acc[o + 1]!, acc[o + 2]!, acc[o + 3]!];
         const r = compositePixel(layer.blendMode, dst, [s[0] * k, s[1] * k, s[2] * k, s[3] * k]);

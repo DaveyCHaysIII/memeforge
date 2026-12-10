@@ -3,7 +3,8 @@
  * pass per layer, ping-ponging between two targets. Colours stay premultiplied
  * throughout. The CPU reference in reference.ts mirrors this file.
  */
-import type { Doc, ImageId, Layer } from "../model/document";
+import type { Cutout } from "../model/cutout";
+import type { Doc, ImageId, Layer, LayerId } from "../model/document";
 import { invert, layerToDoc } from "../model/transform";
 import { BLEND_GLSL, BLEND_INDEX } from "./blend";
 import {
@@ -16,6 +17,7 @@ import {
   type RenderTarget,
   type Uniforms,
 } from "./gl";
+import { MaskRenderer } from "./mask";
 import { premultiply, type RgbaImage } from "./pixels";
 
 /** Pixels for a layer: a decoded bitmap (already premultiplied) or raw straight-alpha RGBA. */
@@ -27,6 +29,9 @@ const LAYER_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform sampler2D u_dst;
 uniform sampler2D u_src;
+uniform sampler2D u_mask;
+uniform bool u_hasMask;
+uniform bool u_invertMask;
 uniform mat3 u_docToLocal;
 uniform vec2 u_srcSize;
 uniform vec2 u_layerScale; // |scaleX|, |scaleY|: converts layer px to canvas px
@@ -41,7 +46,12 @@ void main() {
   vec2 edge = min(local, u_srcSize - local) * u_layerScale;
   float cov = clamp(min(edge.x, edge.y) + 0.5, 0.0, 1.0);
   if (cov <= 0.0) { outColor = dst; return; }
-  vec4 src = texture(u_src, local / u_srcSize) * (cov * u_opacity);
+  float mask = 1.0;
+  if (u_hasMask) {
+    mask = texture(u_mask, local / u_srcSize).r;
+    if (u_invertMask) mask = 1.0 - mask;
+  }
+  vec4 src = texture(u_src, local / u_srcSize) * (cov * mask * u_opacity);
   outColor = compositePremul(u_blendMode, dst, src);
 }
 `;
@@ -60,6 +70,13 @@ void main() {
 /** Above this many canvas pixels (4096 × 4096), accumulate in 8-bit to save GPU memory. */
 export const HALF_FLOAT_MAX_PIXELS = 4096 * 4096;
 
+interface CachedMask {
+  cutout: Cutout;
+  width: number;
+  height: number;
+  target: RenderTarget;
+}
+
 interface CachedTexture {
   texture: WebGLTexture;
   source: LayerSource;
@@ -73,6 +90,8 @@ export class Compositor {
   private readonly vao: WebGLVertexArrayObject;
   private readonly halfFloat: boolean;
   private readonly textures = new Map<ImageId, CachedTexture>();
+  private readonly masks = new Map<LayerId, CachedMask>();
+  private readonly maskRenderer: MaskRenderer;
   private targets: [RenderTarget, RenderTarget] | null = null;
   private result: RenderTarget | null = null;
   readonly maxTextureSize: number;
@@ -85,6 +104,9 @@ export class Compositor {
     this.layerU = uniforms(gl, this.layerProgram, [
       "u_dst",
       "u_src",
+      "u_mask",
+      "u_hasMask",
+      "u_invertMask",
       "u_docToLocal",
       "u_srcSize",
       "u_layerScale",
@@ -99,6 +121,7 @@ export class Compositor {
     // Half-float accumulation avoids banding when many layers stack. Fall back to 8-bit.
     this.halfFloat = !!gl.getExtension("EXT_color_buffer_float");
     this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+    this.maskRenderer = new MaskRenderer(gl);
   }
 
   /** Renders `doc` and returns the premultiplied result, or null for an empty document. */
@@ -106,6 +129,7 @@ export class Compositor {
     const { gl } = this;
     if (doc.width === 0 || doc.height === 0) return (this.result = null);
     let [a, b] = this.ensureTargets(doc.width, doc.height);
+    this.updateMasks(doc);
 
     gl.bindVertexArray(this.vao);
     gl.disable(gl.BLEND);
@@ -117,6 +141,7 @@ export class Compositor {
     gl.useProgram(this.layerProgram);
     gl.uniform1i(this.layerU.u_dst!, 0);
     gl.uniform1i(this.layerU.u_src!, 1);
+    gl.uniform1i(this.layerU.u_mask!, 2);
 
     for (const layer of doc.layers) {
       if (!layer.visible || layer.opacity <= 0) continue;
@@ -184,7 +209,54 @@ export class Compositor {
     gl.uniform2f(this.layerU.u_layerScale!, Math.abs(layer.transform.scaleX), Math.abs(layer.transform.scaleY));
     gl.uniform1f(this.layerU.u_opacity!, layer.opacity);
     gl.uniform1i(this.layerU.u_blendMode!, BLEND_INDEX[layer.blendMode]);
+    const mask = layer.cutout ? this.masks.get(layer.id) : undefined;
+    gl.uniform1i(this.layerU.u_hasMask!, mask ? 1 : 0);
+    gl.uniform1i(this.layerU.u_invertMask!, layer.cutout?.invert ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, mask ? mask.target.texture : null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /**
+   * Redraws the masks of layers whose cut-out changed since the last frame, and frees the
+   * masks of layers that no longer have one. The model is immutable, so a changed cut-out
+   * is a different object.
+   */
+  private updateMasks(doc: Doc): void {
+    const seen = new Set<LayerId>();
+    for (const layer of doc.layers) {
+      if (!layer.cutout || !layer.visible) continue;
+      seen.add(layer.id);
+      const cached = this.masks.get(layer.id);
+      if (cached && cached.cutout === layer.cutout && cached.width === layer.width && cached.height === layer.height) continue;
+      if (cached) deleteRenderTarget(this.gl, cached.target);
+      this.masks.delete(layer.id);
+      const target = this.maskRenderer.build(layer.cutout, layer.width, layer.height);
+      this.masks.set(layer.id, { cutout: layer.cutout, width: layer.width, height: layer.height, target });
+    }
+    for (const [id, m] of this.masks) {
+      if (seen.has(id)) continue;
+      deleteRenderTarget(this.gl, m.target);
+      this.masks.delete(id);
+    }
+  }
+
+  /** Draws the mask for a cut-out and reads it back: for tests against the CPU reference. */
+  readMask(cutout: Cutout, width: number, height: number): { width: number; height: number; data: Uint8Array } {
+    const { gl } = this;
+    const t = this.maskRenderer.build(cutout, width, height);
+    try {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.framebuffer);
+      // R8 targets can always be read as RGBA bytes.
+      const rgba = new Uint8Array(t.width * t.height * 4);
+      gl.readPixels(0, 0, t.width, t.height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      const data = new Uint8Array(t.width * t.height);
+      for (let i = 0; i < data.length; i++) data[i] = rgba[i * 4]!;
+      return { width: t.width, height: t.height, data };
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      deleteRenderTarget(gl, t);
+    }
   }
 
   private textureFor(layer: Layer): WebGLTexture | undefined {
@@ -238,6 +310,9 @@ export class Compositor {
     this.targets?.forEach((x) => deleteRenderTarget(gl, x));
     this.textures.forEach((t) => gl.deleteTexture(t.texture));
     this.textures.clear();
+    this.masks.forEach((m) => deleteRenderTarget(gl, m.target));
+    this.masks.clear();
+    this.maskRenderer.dispose();
     gl.deleteProgram(this.layerProgram);
     gl.deleteProgram(this.unpremulProgram);
     gl.deleteVertexArray(this.vao);

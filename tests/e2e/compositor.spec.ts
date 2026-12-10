@@ -2,11 +2,12 @@ import { expect, test } from "@playwright/test";
 import { BLEND_MODES, EMPTY_DOC, insertLayer, resizeCanvas, type Doc, type ImageLayer } from "../../src/model/document";
 import { maxChannelDiff, type RgbaImage } from "../../src/render/pixels";
 import { referenceComposite } from "../../src/render/reference";
+import { SHAPES } from "./helpers/shapes";
 import { gradient, hooks, openApp, rings, solid, toPng, type RawImage } from "./helpers/fixtures";
 
 interface FixtureLayer {
   image: RawImage;
-  props: Pick<ImageLayer, "transform"> & Partial<Pick<ImageLayer, "opacity" | "blendMode" | "visible">>;
+  props: Pick<ImageLayer, "transform"> & Partial<Pick<ImageLayer, "opacity" | "blendMode" | "visible" | "cutout">>;
 }
 
 /** Builds the same document in the page (GPU) and in Node (CPU reference). */
@@ -30,6 +31,7 @@ async function renderBoth(page: import("@playwright/test").Page, w: number, h: n
       opacity: l.props.opacity ?? 1,
       blendMode: l.props.blendMode ?? "normal",
       transform: l.props.transform,
+      ...(l.props.cutout ? { cutout: l.props.cutout } : {}),
     });
   }
   const gpu = await api.readPixels();
@@ -60,6 +62,36 @@ test("GPU matches CPU reference: scaled, rotated and translucent layers", async 
   ]);
   // Bilinear filtering precision differs slightly between GPUs.
   expect(maxChannelDiff(gpu, cpu)).toBeLessThanOrEqual(3);
+});
+
+test("GPU matches CPU reference: cut-out layers (hard, feathered, inverted, hole), rotated", async ({ page }) => {
+  const { gpu, cpu } = await renderBoth(page, 96, 72, [
+    { image: gradient(96, 72), props: { transform: at(48, 36) } },
+    { image: rings(64), props: { transform: at(30, 34, 0.9, 0.4), cutout: SHAPES.star! } },
+    { image: rings(64), props: { transform: at(66, 36, 1.1), cutout: { ...SHAPES.feathered!, invert: true }, opacity: 0.8 } },
+    { image: rings(64), props: { transform: at(48, 40, 0.6, -0.2), cutout: SHAPES.hole!, blendMode: "multiply" } },
+  ]);
+  let over = 0;
+  for (let i = 0; i < gpu.data.length; i += 4) {
+    let d = 0;
+    for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(gpu.data[i + c]! - cpu.data[i + c]!));
+    if (d > 4) over++;
+  }
+  // Away from hard cut edges the match is as close as for plain layers. On an edge, a mask
+  // sample lying exactly on the line can go either way (a quarter of the pixel's alpha).
+  expect(over).toBeLessThan((gpu.data.length / 4) * 0.005);
+  expect(maxChannelDiff(gpu, cpu)).toBeLessThanOrEqual(64);
+});
+
+test("golden: cut-out layers", async ({ page }) => {
+  const api = hooks(page);
+  await api.newDocument(160, 64);
+  await api.addRawLayer(gradient(160, 64), { transform: at(80, 32) });
+  const shapes = [SHAPES.star!, SHAPES.feathered!, { ...SHAPES.star!, invert: true }, SHAPES.hole!];
+  for (const [i, cutout] of shapes.entries()) {
+    await api.addRawLayer(rings(64), { transform: at(20 + i * 40, 32, 0.6), cutout });
+  }
+  expect(await toPng(page, await api.readPixels())).toMatchSnapshot("cutouts.png");
 });
 
 test("golden: composited fixture document", async ({ page }) => {

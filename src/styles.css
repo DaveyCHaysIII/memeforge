@@ -261,3 +261,37 @@ kbd { padding: 1px 5px; border: 1px solid var(--muted); border-radius: 3px; font
 
 .link { padding: 0 4px; border: none; background: none; color: var(--text); cursor: pointer; border-radius: 3px; }
 .link:hover { background: var(--panel-2); }
+
+/* Scissors tool */
+.canvas-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: rgba(20, 20, 24, 0.82);
+  color: #eee;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.opt.text { width: auto; padding: 0 8px; font-size: 12px; color: inherit; }
+.opt-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 0 6px; }
+.opt-field input[type="range"] { width: 90px; accent-color: var(--accent); }
+.opt-field output { min-width: 34px; color: var(--muted); }
+.opt-field:has(input:disabled) { opacity: 0.45; }
+.viewport.tool-scissors canvas { cursor: crosshair; }
+.cut-badge { font-size: 12px; color: var(--muted); }
+.overlay .cut { fill: none; stroke: #fff; stroke-width: 1; }
+.overlay .cut-dash { fill: none; stroke: #000; stroke-width: 1; stroke-dasharray: 4 4; }
+.overlay .cut-dash.subtract { stroke: #e0404a; }
+.overlay .cut-point { fill: #fff; stroke: var(--accent); stroke-width: 1.5; }
+.overlay .draft { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.overlay .rubber { fill: none; stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; }
+.overlay .first { fill: var(--accent); stroke: #fff; stroke-width: 1.5; }
+.overlay .first.near { fill: #fff; stroke: var(--accent); stroke-width: 3; }
+.overlay .layer-frame { fill: none; stroke: var(--accent); stroke-width: 1; opacity: 0.35; }

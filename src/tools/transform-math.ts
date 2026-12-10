@@ -2,6 +2,7 @@
  * Geometry for the Move/Transform tool. Pure functions, unit-tested.
  * All points are document coordinates unless named `local`.
  */
+import { isKept } from "../model/cutout";
 import type { Doc, Layer, LayerId } from "../model/document";
 import { apply, invert, layerToDoc, type Transform } from "../model/transform";
 
@@ -30,7 +31,9 @@ export function layerCorners(layer: Layer): [number, number][] {
 export function pointInLayer(layer: Layer, x: number, y: number): boolean {
   if (layer.transform.scaleX === 0 || layer.transform.scaleY === 0) return false;
   const [lx, ly] = apply(invert(layerToDoc(layer.transform, layer.width, layer.height)), x, y);
-  return lx >= 0 && ly >= 0 && lx <= layer.width && ly <= layer.height;
+  if (!(lx >= 0 && ly >= 0 && lx <= layer.width && ly <= layer.height)) return false;
+  // Parts hidden by a cut-out don't count.
+  return !layer.cutout || isKept(layer.cutout, lx, ly);
 }
 
 /** Topmost visible layer whose rectangle contains the point. */
