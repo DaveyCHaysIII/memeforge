@@ -10,8 +10,11 @@ src/
               export share it. reference.ts is the CPU version used by tests.
   tools/      Move, Scissors, Brush, Eraser, Text, Crop, Eyedropper. Pointer events in,
               commands out.
-  ui/         Top tool bar, Files panel (left), Layers + properties (right), status bar.
-  app/        The Editor: wires history, image store, renderer and input together.
+  ui/         Preact components: top tool bar, Files panel (left), Layers + properties
+              (right), canvas with the transform overlay, status bar. They read Editor
+              state and call Editor methods; they never touch pixels.
+  app/        Editor (state + actions: history, files, selection, tool, view, preview),
+              canvas-input (wheel zoom, pan, routing drags to tools, drops), shortcuts.
   platform/   File, dialog and clipboard access. Browser APIs where they work in WebView2;
               Tauri calls added only when needed.
 src-tauri/    Rust: OS integration only.
@@ -34,6 +37,13 @@ pointer/keyboard ─▶ tool ─▶ command ─▶ history.apply() ─▶ new Do
 - Pixel data (decoded images, later masks and paint) lives in an `ImageStore`
   (`src/app/images.ts`) keyed by id, outside the document, so the document stays small and
   cheap to copy. Commands that change pixels will store only the changed region for undo.
+- Selection, the active tool and the view (zoom/pan) are editor state, not document state,
+  so they are not undoable.
+- Continuous edits (a drag, a slider) show a **preview** document while in progress and
+  commit one command at the end. Runs of small edits (arrow-key nudges) are merged into one
+  undo step with `History.execute(cmd, coalesceKey)`.
+- Files in the Files panel keep their pixels for the whole session, so they can be placed
+  again after their layers are deleted.
 - Scissor cut-outs are stored as polygons in layer coordinates and turned into a mask texture
   only when they change.
 

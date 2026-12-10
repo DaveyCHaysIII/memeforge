@@ -17,11 +17,27 @@ export interface RawImage {
 
 export type LayerProps = Partial<Pick<ImageLayer, "name" | "opacity" | "blendMode" | "visible" | "transform">>;
 
+export interface LayerInfo {
+  name: string;
+  visible: boolean;
+  opacity: number;
+  blendMode: string;
+  transform: { x: number; y: number; scaleX: number; scaleY: number; rotation: number };
+  width: number;
+  height: number;
+}
+
 export interface TestHooks {
   newDocument(width: number, height: number): void;
   addRawLayer(image: RawImage, props?: LayerProps): string;
   readPixels(): RawImage;
+  /** Bottom to top. */
   layerNames(): string[];
+  layer(name: string): LayerInfo | undefined;
+  selectedName(): string | null;
+  view(): { zoom: number; offsetX: number; offsetY: number };
+  fileNames(): string[];
+  undoDepth(): number;
   render(): void;
 }
 
@@ -59,6 +75,22 @@ export function installTestHooks(editor: Editor): void {
     },
     layerNames() {
       return editor.doc.layers.map((l) => l.name);
+    },
+    layer(name) {
+      const l = editor.doc.layers.find((x) => x.name === name);
+      return l && { ...l, transform: { ...l.transform } };
+    },
+    selectedName() {
+      return editor.selectedLayer?.name ?? null;
+    },
+    view() {
+      return { ...editor.view };
+    },
+    fileNames() {
+      return editor.files.list.map((f) => f.name);
+    },
+    undoDepth() {
+      return editor.history.undoDepth;
     },
     render() {
       editor.render();

@@ -1,7 +1,5 @@
-import type { Command, History } from "../commands/history";
-import { compositeCommand, importImageCommand } from "../commands/layer-commands";
-import type { ImageLayer } from "../model/document";
-import { decodeImage, newId, type ImageStore } from "./images";
+import { decodeImage, type ImageStore } from "./images";
+import { makeThumbnail, type FileEntry, type FileLibrary } from "./files";
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|avif|ico)$/i;
 
@@ -14,22 +12,20 @@ export function layerNameFromFile(name: string): string {
 }
 
 export interface ImportResult {
-  imported: number;
+  added: FileEntry[];
   failed: string[];
 }
 
-/**
- * Decodes the files and adds each as a layer, in order, as a single undo step.
- * The first image placed into an empty document sets the canvas size.
- */
-export async function importFiles(
+/** Decodes the files, in order, and adds them to the Files library. */
+export async function importToLibrary(
   files: readonly File[],
-  history: History,
+  library: FileLibrary,
   images: ImageStore,
   maxSide: number,
+  onThumb: () => void,
 ): Promise<ImportResult> {
+  const added: FileEntry[] = [];
   const failed: string[] = [];
-  const commands: Command[] = [];
 
   for (const file of files) {
     if (!isImageFile(file)) {
@@ -38,24 +34,23 @@ export async function importFiles(
     }
     try {
       const bitmap = await decodeImage(file, maxSide);
-      const layer: Omit<ImageLayer, "transform"> = {
-        kind: "image",
-        id: newId("layer"),
+      const entry = library.add({
         name: layerNameFromFile(file.name),
         imageId: images.add(bitmap),
         width: bitmap.width,
         height: bitmap.height,
-        visible: true,
-        opacity: 1,
-        blendMode: "normal",
-      };
-      commands.push(importImageCommand(layer));
+      });
+      added.push(entry);
+      // Thumbnails are cosmetic: generate them without holding up the import.
+      makeThumbnail(bitmap)
+        .then((url) => {
+          library.setThumb(entry.id, url);
+          onThumb();
+        })
+        .catch(() => {});
     } catch {
       failed.push(file.name);
     }
   }
-
-  if (commands.length === 1) history.execute(commands[0]!);
-  else if (commands.length > 1) history.execute(compositeCommand(`Import ${commands.length} images`, commands));
-  return { imported: commands.length, failed };
+  return { added, failed };
 }

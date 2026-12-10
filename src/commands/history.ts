@@ -24,6 +24,8 @@ export function referencedImages(doc: Doc): Set<ImageId> {
 export class History {
   private current: Doc;
   private readonly undoStack: Command[] = [];
+  /** Parallel to undoStack: the coalesce key each entry was executed with. */
+  private readonly undoKeys: (string | undefined)[] = [];
   private readonly redoStack: Command[] = [];
   private readonly listeners = new Set<HistoryListener>();
 
@@ -39,12 +41,22 @@ export class History {
     return this.current;
   }
 
+  /** Number of steps that can be undone. */
+  get undoDepth(): number {
+    return this.undoStack.length;
+  }
+
   get canUndo(): boolean {
     return this.undoStack.length > 0;
   }
 
   get canRedo(): boolean {
     return this.redoStack.length > 0;
+  }
+
+  /** Ends any run of coalescing, so the next command starts a new undo step. */
+  breakCoalescing(): void {
+    if (this.undoKeys.length) this.undoKeys[this.undoKeys.length - 1] = undefined;
   }
 
   get undoLabel(): string | undefined {
@@ -55,10 +67,29 @@ export class History {
     return this.redoStack.at(-1)?.label;
   }
 
-  execute(cmd: Command): void {
+  /**
+   * Applies `cmd` as a new undo step. With `coalesceKey`, a command executed right after
+   * another with the same key joins that step instead (e.g. a run of arrow-key nudges).
+   */
+  execute(cmd: Command, coalesceKey?: string): void {
     this.current = cmd.apply(this.current);
-    this.undoStack.push(cmd);
-    if (this.undoStack.length > this.limit) this.undoStack.shift();
+    const top = this.undoStack.length - 1;
+    if (coalesceKey !== undefined && top >= 0 && this.undoKeys[top] === coalesceKey) {
+      const prev = this.undoStack[top]!;
+      this.undoStack[top] = {
+        label: prev.label,
+        introduces: [...(prev.introduces ?? []), ...(cmd.introduces ?? [])],
+        apply: (d) => cmd.apply(prev.apply(d)),
+        revert: (d) => prev.revert(cmd.revert(d)),
+      };
+    } else {
+      this.undoStack.push(cmd);
+      this.undoKeys.push(coalesceKey);
+      if (this.undoStack.length > this.limit) {
+        this.undoStack.shift();
+        this.undoKeys.shift();
+      }
+    }
     this.discardRedo();
     this.emit();
   }
@@ -66,6 +97,7 @@ export class History {
   undo(): boolean {
     const cmd = this.undoStack.pop();
     if (!cmd) return false;
+    this.undoKeys.pop();
     this.current = cmd.revert(this.current);
     this.redoStack.push(cmd);
     this.emit();
@@ -77,6 +109,8 @@ export class History {
     if (!cmd) return false;
     this.current = cmd.apply(this.current);
     this.undoStack.push(cmd);
+    // A redone step never merges with what comes next.
+    this.undoKeys.push(undefined);
     this.emit();
     return true;
   }
@@ -87,6 +121,7 @@ export class History {
     for (const id of referencedImages(this.current)) before.add(id);
     this.current = doc;
     this.undoStack.length = 0;
+    this.undoKeys.length = 0;
     this.redoStack.length = 0;
     const keep = referencedImages(doc);
     this.release([...before].filter((id) => !keep.has(id)));

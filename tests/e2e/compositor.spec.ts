@@ -72,7 +72,8 @@ test("golden: composited fixture document", async ({ page }) => {
 });
 
 test("golden: viewport shows the document over a checkerboard inside the surround", async ({ page }) => {
-  await page.setViewportSize({ width: 400, height: 300 });
+  await page.setViewportSize({ width: 400, height: 370 });
+  await page.keyboard.press("Tab"); // canvas only
   const api = hooks(page);
   await api.newDocument(200, 120);
   await api.addRawLayer(rings(100), { transform: at(100, 60) });
@@ -99,7 +100,8 @@ test("recovers from a lost WebGL context", async ({ page }) => {
 });
 
 test("zoomed-out view averages detail instead of aliasing", async ({ page }) => {
-  await page.setViewportSize({ width: 300, height: 260 });
+  await page.setViewportSize({ width: 300, height: 330 });
+  await page.keyboard.press("Tab"); // canvas only
   const api = hooks(page);
   await api.newDocument(1024, 1024);
   // One-pixel black/white stripes: averaged they are mid-grey, aliased they show bands.
