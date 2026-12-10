@@ -28,9 +28,12 @@ import { pickImageFiles } from "../platform/files";
 import { Compositor } from "../render/compositor";
 import { centered, clampZoom, fitView, zoomAt, type ViewState } from "../render/view";
 import { ScreenRenderer } from "../render/viewport";
+import { ScissorsTool } from "../tools/scissors-tool";
 import { flip, translate } from "../tools/transform-math";
-import { FileLibrary, type FileEntry } from "./files";
-import { ImageStore, MAX_IMPORT_SIDE, newId } from "./images";
+import { cropLayerCommand } from "../commands/cutout-commands";
+import { keptBounds, MAX_FEATHER } from "../model/cutout";
+import { FileLibrary, makeThumbnail, type FileEntry } from "./files";
+import { cropSource, ImageStore, MAX_IMPORT_SIDE, newId } from "./images";
 import { importToLibrary, type ImportResult } from "./import";
 
 export type ToolId = "move" | "scissors" | "brush" | "eraser" | "text" | "crop" | "eyedropper";
@@ -45,7 +48,7 @@ export interface ToolInfo {
 
 export const TOOLS: readonly ToolInfo[] = [
   { id: "move", label: "Move", key: "V" },
-  { id: "scissors", label: "Scissors", key: "S", comingIn: "M3" },
+  { id: "scissors", label: "Scissors", key: "S" },
   { id: "brush", label: "Brush", key: "B", comingIn: "M3b" },
   { id: "eraser", label: "Eraser", key: "E", comingIn: "M3b" },
   { id: "text", label: "Text", key: "T", comingIn: "M5" },
@@ -80,6 +83,9 @@ export class Editor {
   private _message = "";
   private renderError = "";
   private readonly listeners = new Set<Listener>();
+  /** Thumbnails for images made in the editor (e.g. by cropping), which have no file. */
+  private readonly imageThumbs = new Map<ImageId, string>();
+  readonly scissors = new ScissorsTool(this);
 
   constructor() {
     this.canvas = document.createElement("canvas");
@@ -168,6 +174,11 @@ export class Editor {
     for (const l of this.listeners) l();
   }
 
+  /** Tools call this when their on-canvas state (shown in the overlay) changes. */
+  toolChanged(): void {
+    this.emit();
+  }
+
   setMessage(message: string): void {
     this._message = message;
     this.emit();
@@ -180,6 +191,7 @@ export class Editor {
 
   select(id: LayerId | null): void {
     if (id === this._selected) return;
+    this.scissors.cancel();
     this._selected = id && findLayer(this.doc, id) ? id : null;
     this.history.breakCoalescing();
     this.emit();
@@ -191,6 +203,7 @@ export class Editor {
       this.setMessage(`${info.label} arrives in ${info.comingIn}`);
       return;
     }
+    if (tool !== this._tool) this.scissors.cancel();
     this._tool = tool;
     this.emit();
   }
@@ -224,11 +237,16 @@ export class Editor {
   }
 
   undo(): void {
+    // Undo while drawing a shape drops the shape rather than an earlier edit.
+    if (this.scissors.draft) return this.scissors.cancel();
     this._preview = null;
     this.history.undo();
   }
 
   redo(): void {
+    // Keep a shape in progress unless there is something to redo.
+    if (this.scissors.draft && !this.history.canRedo) return;
+    this.scissors.cancel();
     this._preview = null;
     this.history.redo();
   }
@@ -290,7 +308,7 @@ export class Editor {
   }
 
   thumbFor(imageId: ImageId): string | undefined {
-    return this.files.byImage(imageId)?.thumbUrl;
+    return this.files.byImage(imageId)?.thumbUrl ?? this.imageThumbs.get(imageId);
   }
 
   // ---- layer actions -----------------------------------------------------------------
@@ -353,6 +371,58 @@ export class Editor {
     if (!layer) return;
     const t = layer.transform;
     this.updateLayer(layer.id, { transform: { ...t, scaleX: 1, scaleY: 1, rotation: 0 } }, "Reset transform");
+  }
+
+  // ---- cut-out ------------------------------------------------------------------------
+
+  /** Live feather while dragging the slider; `commit` makes it an undo step. */
+  setFeather(feather: number, commit: boolean): void {
+    const layer = this.selectedLayer;
+    if (!layer?.cutout) return;
+    const cutout = { ...layer.cutout, feather: Math.max(0, Math.min(MAX_FEATHER, feather)) };
+    if (commit) this.updateLayer(layer.id, { cutout }, "Feather cut-out", `feather:${layer.id}`);
+    else this.previewLayer(layer.id, { cutout });
+  }
+
+  setCutoutInverted(invert: boolean): void {
+    const layer = this.selectedLayer;
+    if (!layer?.cutout) return;
+    this.updateLayer(layer.id, { cutout: { ...layer.cutout, invert } }, invert ? "Invert cut-out" : "Un-invert cut-out");
+  }
+
+  removeCutout(): void {
+    const layer = this.selectedLayer;
+    if (!layer?.cutout) return;
+    this.scissors.cancel();
+    this.updateLayer(layer.id, { cutout: undefined }, "Remove cut-out");
+  }
+
+  /** Trims the selected layer to its cut-out's bounds. Nothing moves on the canvas. */
+  async cropToCutout(): Promise<void> {
+    const layer = this.selectedLayer;
+    const rect = layer?.cutout && keptBounds(layer.cutout, layer.width, layer.height);
+    const source = layer && this.images.get(layer.imageId);
+    if (!layer || !rect || !source) return;
+    if (rect.width === layer.width && rect.height === layer.height) {
+      this.setMessage("The cut-out already fills the layer");
+      return;
+    }
+    this.scissors.cancel();
+    const cropped = await cropSource(source, rect);
+    // The layer may have changed while the pixels were being copied.
+    if (findLayer(this.doc, layer.id) !== layer) {
+      if (cropped instanceof ImageBitmap) cropped.close();
+      return;
+    }
+    const imageId = this.images.add(cropped);
+    if (cropped instanceof ImageBitmap) {
+      void makeThumbnail(cropped).then((url) => {
+        if (!this.images.get(imageId)) return URL.revokeObjectURL(url);
+        this.imageThumbs.set(imageId, url);
+        this.emit();
+      });
+    }
+    this.commit(cropLayerCommand(layer.id, imageId, rect));
   }
 
   // ---- view --------------------------------------------------------------------------
@@ -430,6 +500,9 @@ export class Editor {
       if (this.files.usesImage(id)) continue;
       this.gpu?.compositor.releaseImage(id);
       this.images.release(id);
+      const thumb = this.imageThumbs.get(id);
+      if (thumb) URL.revokeObjectURL(thumb);
+      this.imageThumbs.delete(id);
     }
   }
 }

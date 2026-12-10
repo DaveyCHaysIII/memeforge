@@ -4,7 +4,7 @@ Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a p
 
 **Layout**
 - [ ] Launch → a tool bar across the top (Move, Scissors, Brush, Eraser, Text, Crop, Eyedropper), Files panel on the left, Layers panel on the right, the canvas in the middle, a status bar at the bottom
-- [ ] Hover over Scissors → the tooltip says it's coming in M3; click it → the status bar says "Scissors arrives in M3" and Move stays selected
+- [ ] Hover over Brush → the tooltip says it's coming in M3b; click it → the status bar says "Brush arrives in M3b" and the current tool stays selected
 - [ ] Drag the thin dividers next to each side panel → the panels get wider and narrower; close and reopen the app → the widths are remembered
 - [ ] Click the canvas, then press Tab → both side panels disappear and the canvas fills the window; Tab again → they come back
 

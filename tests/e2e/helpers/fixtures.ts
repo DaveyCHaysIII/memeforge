@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { Cutout } from "../../../src/model/cutout";
 import type { LayerProps, RawImage, TestHooks } from "../../../src/app/test-hooks";
 
 export type { RawImage };
@@ -46,7 +47,8 @@ export function hooks(page: Page) {
   return {
     newDocument: (w: number, h: number) => call("newDocument", w, h),
     addRawLayer: (img: RawImage, props?: LayerProps) => call("addRawLayer", img, props),
-    readPixels: () => call("readPixels"),
+    readPixels: (preview?: boolean) => call("readPixels", preview),
+    readMask: (cutout: Cutout, w: number, h: number) => call("readMask", cutout, w, h),
     layerNames: () => call("layerNames"),
     layer: (name: string) => call("layer", name),
     selectedName: () => call("selectedName"),

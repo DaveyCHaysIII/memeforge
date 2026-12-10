@@ -71,6 +71,12 @@ export function attachShortcuts(editor: Editor, isDragging: () => boolean): () =
     if (e.key === "Tab" && isControl(e.target)) return;
     if (e.key !== "Tab" && usesPlainKey(e.target, e.key)) return;
 
+    // The Scissors tool uses Enter, Backspace and Escape while a shape is being drawn.
+    if (editor.tool === "scissors" && !e.shiftKey && editor.scissors.key(e.key)) {
+      handled();
+      return;
+    }
+
     if (e.key === "Tab") {
       handled();
       editor.togglePanels();

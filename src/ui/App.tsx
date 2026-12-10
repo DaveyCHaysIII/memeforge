@@ -29,7 +29,7 @@ export function App({ editor }: { editor: Editor }) {
   const input = useRef<CanvasInput | null>(null);
   const widths = useRef(loadWidths());
 
-  useEffect(() => attachShortcuts(editor, () => input.current?.moveTool.dragging ?? false), [editor]);
+  useEffect(() => attachShortcuts(editor, () => (input.current?.moveTool.dragging ?? false) || editor.scissors.draggingPoint), [editor]);
 
   const applyWidths = () => {
     shell.current?.style.setProperty("--files-w", `${widths.current.files}px`);

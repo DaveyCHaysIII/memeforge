@@ -81,7 +81,7 @@ export function createRenderTarget(
     width,
     height,
     0,
-    gl.RGBA,
+    internalFormat === gl.R8 ? gl.RED : gl.RGBA,
     isFloat ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
     null,
   );

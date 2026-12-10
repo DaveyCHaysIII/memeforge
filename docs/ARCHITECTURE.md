@@ -3,11 +3,13 @@
 ```
 src/
   model/      Pure TS document: Document → Layer[] (ImageLayer | TextLayer | PaintLayer)
-              Layer = { transform, opacity, blendMode, visible } (+ cutout, mask, adjustments, filters later)
+              Layer = { transform, opacity, blendMode, visible, cutout? } (+ adjustments, filters later)
+              cutout.ts: scissors polygons and their geometry
   commands/   Every change is a Command { do, undo }. The history stack lives here.
   render/     WebGL2 compositor: one full-canvas pass per layer; one fragment shader applies
-              transform, opacity and blend mode (mask and adjustments later). Viewport and
-              export share it. reference.ts is the CPU version used by tests.
+              transform, cut-out mask, opacity and blend mode (adjustments later). Viewport and
+              export share it. mask.ts draws cut-out masks. reference.ts and
+              mask-reference.ts are the CPU versions used by tests.
   tools/      Move, Scissors, Brush, Eraser, Text, Crop, Eyedropper. Pointer events in,
               commands out.
   ui/         Preact components: top tool bar, Files panel (left), Layers + properties
@@ -44,8 +46,9 @@ pointer/keyboard ─▶ tool ─▶ command ─▶ history.apply() ─▶ new Do
   undo step with `History.execute(cmd, coalesceKey)`.
 - Files in the Files panel keep their pixels for the whole session, so they can be placed
   again after their layers are deleted.
-- Scissor cut-outs are stored as polygons in layer coordinates and turned into a mask texture
-  only when they change.
+- Scissor cut-outs are stored as polygons in layer coordinates (`src/model/cutout.ts`), so
+  they move with the layer and stay editable. They are turned into a mask texture only when
+  they change (see Rendering).
 
 ## Rendering
 
@@ -56,6 +59,14 @@ pointer/keyboard ─▶ tool ─▶ command ─▶ history.apply() ─▶ new Do
   opacity, then blends with the layer below. Blend modes are done in the shader
   (`src/render/blend.ts`), not with GL blend state, so they are exact.
 - Colours are premultiplied from upload to readback.
+- Cut-out masks (`src/render/mask.ts`): each region is filled with the stencil buffer (a
+  triangle fan counting the winding number, then a cover pass where it is non-zero) into a
+  4× multisampled buffer, "add" regions writing 1 and "subtract" regions 0 per sample. The
+  samples resolve into an R8 texture at the layer's resolution, capped at 2048 px a side.
+  Feather is a two-pass Gaussian blur, run at reduced size once its sigma passes 4 px, so a
+  big feather costs the same as a small one. The compositor caches one mask per layer and
+  rebuilds it only when the cut-out object changes (the model is immutable), then multiplies
+  the layer's coverage by it, inverted if the cut-out is.
 - `src/render/reference.ts` is a CPU implementation of the same math. Playwright tests
   render fixture documents on the GPU and compare them with it.
 - `ScreenRenderer` (`src/render/viewport.ts`) draws the result to the window over a

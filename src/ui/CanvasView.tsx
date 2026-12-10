@@ -5,6 +5,7 @@ import { isEmpty } from "../model/document";
 import { docToScreen } from "../render/view";
 import { handleLocal, SCALE_HANDLES, type ScaleHandle } from "../tools/transform-math";
 import { apply, layerToDoc } from "../model/transform";
+import type { Point } from "../model/cutout";
 
 const CURSORS: Record<ScaleHandle, string> = {
   nw: "nwse-resize",
@@ -36,6 +37,12 @@ export function CanvasView({ editor, onInput }: { editor: Editor; onInput: (inpu
   return (
     <main class={`viewport tool-${editor.tool}`} ref={area} data-testid="viewport">
       {editor.tool === "move" && <TransformOverlay editor={editor} />}
+      {editor.tool === "scissors" && <ScissorsOverlay editor={editor} />}
+      {editor.tool === "scissors" && !isEmpty(editor.doc) && (
+        <div class="canvas-hint" data-testid="scissors-hint">
+          {scissorsHint(editor)}
+        </div>
+      )}
       {isEmpty(editor.doc) && (
         <div class="hint" data-testid="empty-hint">
           <p class="hint-title">Drop images here</p>
@@ -91,4 +98,69 @@ function TransformOverlay({ editor }: { editor: Editor }) {
       <circle class="handle rotate" data-handle="rotate" data-testid="handle-rotate" cx={rot[0]} cy={rot[1]} r="6" />
     </svg>
   );
+}
+
+/** The cut-out's shapes and points, and the shape being drawn with a line to the cursor. */
+function ScissorsOverlay({ editor }: { editor: Editor }) {
+  const layer = editor.selectedLayer;
+  if (!layer) return null;
+  const tool = editor.scissors;
+  const draft = tool.draft?.layerId === layer.id ? tool.draft : null;
+  const toScreen = (q: Point) => tool.toScreen(layer, q);
+  const join = (pts: readonly Point[]) => pts.map((q) => toScreen(q).join(",")).join(" ");
+  const frame = [
+    { x: 0, y: 0 },
+    { x: layer.width, y: 0 },
+    { x: layer.width, y: layer.height },
+    { x: 0, y: layer.height },
+  ];
+  const regions = layer.cutout?.regions ?? [];
+  const cursor = tool.cursor;
+  const last = draft?.points.at(-1);
+  const first = draft?.points[0];
+
+  return (
+    <svg class="overlay" data-testid="scissors-overlay">
+      <polygon class="layer-frame" points={join(frame)} />
+      {regions.map((r, i) => (
+        <g key={i} data-testid="cut-region" data-mode={r.mode}>
+          <polygon class="cut" points={join(r.points)} />
+          <polygon class={`cut-dash ${r.mode}`} points={join(r.points)} />
+        </g>
+      ))}
+      {!draft &&
+        regions.map((r, ri) =>
+          r.points.map((q, i) => {
+            const [x, y] = toScreen(q);
+            return <rect key={`${ri}-${i}`} class="cut-point" data-testid="cut-point" x={x - 3.5} y={y - 3.5} width="7" height="7" />;
+          }),
+        )}
+      {draft && (
+        <g data-testid="draft" data-points={draft.points.length} data-mode={draft.mode}>
+          <polyline class="draft" points={join(draft.points)} />
+          {last && cursor && <line class="rubber" x1={toScreen(last)[0]} y1={toScreen(last)[1]} x2={cursor[0]} y2={cursor[1]} />}
+          {first && (
+            <circle
+              class={`first${tool.nearFirst ? " near" : ""}`}
+              data-testid="draft-first"
+              data-near={tool.nearFirst ? "true" : "false"}
+              cx={toScreen(first)[0]}
+              cy={toScreen(first)[1]}
+              r={tool.nearFirst ? 7 : 4.5}
+            />
+          )}
+        </g>
+      )}
+    </svg>
+  );
+}
+
+function scissorsHint(editor: Editor): string {
+  const layer = editor.selectedLayer;
+  if (!layer) return "Click a layer to cut it out";
+  if (editor.scissors.draft) {
+    return "Click the first point, double-click or press Enter to close · Backspace removes a point · Esc cancels";
+  }
+  if (layer.cutout) return "Drag a point to move it, or an edge to add one · New shape: Shift adds, Alt cuts a hole";
+  return "Click around what to keep, or hold and drag to draw";
 }

@@ -67,3 +67,20 @@ export async function decodeImage(blob: Blob, maxSide: number): Promise<ImageBit
     bitmap.close();
   }
 }
+
+/** Copies the `rect` part of an image (whole pixels). Bitmaps stay premultiplied. */
+export async function cropSource(
+  source: LayerSource,
+  rect: { x: number; y: number; width: number; height: number },
+): Promise<LayerSource> {
+  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+    return createImageBitmap(source, rect.x, rect.y, rect.width, rect.height, { premultiplyAlpha: "premultiply" });
+  }
+  const img = source as Exclude<LayerSource, ImageBitmap>;
+  const data = new Uint8Array(rect.width * rect.height * 4);
+  for (let y = 0; y < rect.height; y++) {
+    const from = ((rect.y + y) * img.width + rect.x) * 4;
+    data.set(img.data.subarray(from, from + rect.width * 4), y * rect.width * 4);
+  }
+  return { width: rect.width, height: rect.height, data };
+}

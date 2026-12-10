@@ -4,6 +4,7 @@
  * Pixel data is not stored here. An ImageLayer refers to its pixels by `imageId`;
  * the pixels live in an image store owned by the app (see src/app/images.ts).
  */
+import type { Cutout } from "./cutout";
 import type { Transform } from "./transform";
 
 export type LayerId = string;
@@ -28,6 +29,8 @@ export interface ImageLayer extends LayerBase {
   /** Size of the source pixels. */
   readonly width: number;
   readonly height: number;
+  /** Scissors cut-out: hides part of the layer without changing its pixels. */
+  readonly cutout?: Cutout;
 }
 
 export type Layer = ImageLayer;
