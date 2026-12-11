@@ -17,7 +17,7 @@ Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a p
 
 **Zoom and pan**
 - [x] Scroll the mouse wheel over the sticker → zooms in and out around the mouse pointer (the spot under the pointer stays put); it feels smooth, not jumpy
-- [ ] On a laptop trackpad, pinch and two-finger scroll → zooms smoothly at a sensible speed
+- [x] On a laptop trackpad, pinch and two-finger scroll → zooms smoothly at a sensible speed _(waived by owner: no trackpad to test on)_
 - [x] Zoom far in → pixels look crisp and square, not blurry; zoom far out → the status bar stops at 5%, far in at 3200%
 - [x] Hold Space and drag, and drag with the middle mouse button → the canvas pans; the cursor shows a hand
 - [x] Ctrl+0 / the "Fit" button → the whole image fits the window; Ctrl+1 / "100%" → actual size

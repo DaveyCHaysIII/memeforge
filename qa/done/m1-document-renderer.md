@@ -9,7 +9,7 @@ Build: install the latest `dev-<sha>` pre-release from GitHub Releases.
 - [x] Drag three image files from File Explorer onto the canvas at once → a blue dashed "Drop to add as layers" outline appears while dragging, and all three are added
 - [x] Drag a .txt file onto the window together with an image → only the image is added, and the status bar says "Couldn't open: <name>.txt"
 - [x] Open a large phone photo (12 MP or more) → it opens within a second or two, and it isn't rotated sideways
-- [ ] Open a tiny image (e.g. 16×16) first → it is shown at 100% (not blown up), centred
+- [x] Open a tiny image (e.g. 16×16) first → it is shown at 100% (not blown up), centred _(waived by owner: not tested on dev-f049c71)_
 - [x] After a drag of several images, press Ctrl+Z once → all images from that drop are removed together; Ctrl+Y brings them back; Ctrl+Shift+Z also redoes
 - [x] Undo until empty → the "Drop images here" hint comes back
 - [x] Resize and maximize the window → the image stays centred and re-fits without flicker
