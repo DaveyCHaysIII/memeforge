@@ -343,6 +343,74 @@ test("a cut-out layer over another shows the layer below through the hidden part
   expect(rgb(50, 50)).toEqual([0, 0, 255]);
 });
 
+test.describe("scissors: the hidden part shows faintly while editing", () => {
+  const RED_OVER_BLUE: number[] = [77, 0, 179];
+
+  test.beforeEach(async ({ page }) => {
+    await openApp(page);
+    await openWithDialog(page, [
+      await pngFile(page, "bg.png", 400, 300, solid(400, 300, [0, 0, 255, 255])),
+      await pngFile(page, "photo.png", 400, 300, solid(400, 300, [255, 0, 0, 255])),
+    ]);
+    await page.getByTestId("file-item").nth(1).dblclick();
+    await page.getByTestId("zoom-100").click();
+    await page.keyboard.press("s");
+    await cutPolygon(page, RECT);
+  });
+
+  async function viewRgb(page: Page, x: number, y: number) {
+    const px = await hooks(page).readViewPixels();
+    return Array.from(px.data.slice((y * px.width + x) * 4, (y * px.width + x) * 4 + 3));
+  }
+
+  test("with Scissors, the outside of the cut-out shows at low opacity on screen only", async ({ page }) => {
+    // On screen: 30% of the hidden red over the blue background; the kept part is untouched.
+    const ghost = await viewRgb(page, 50, 50);
+    for (const [i, c] of RED_OVER_BLUE.entries()) expect(Math.abs(ghost[i]! - c)).toBeLessThanOrEqual(1);
+    expect(await viewRgb(page, 200, 150)).toEqual([255, 0, 0]);
+    // The image itself (what export and copy use) still hides it.
+    const px = await hooks(page).readPixels(true);
+    expect(Array.from(px.data.slice((50 * 400 + 50) * 4, (50 * 400 + 50) * 4 + 3))).toEqual([0, 0, 255]);
+  });
+
+  test("reading the image (as export will) doesn't drop the ghost from the screen", async ({ page }) => {
+    await hooks(page).render();
+    const before = await page.getByTestId("canvas").screenshot();
+    await hooks(page).readPixels(); // composites without the ghost
+    await hooks(page).render(); // same document: must not reuse that result
+    expect(await page.getByTestId("canvas").screenshot()).toEqual(before);
+  });
+
+  test("switching to Move hides it again; back to Scissors shows it", async ({ page }) => {
+    await page.keyboard.press("v");
+    expect(await viewRgb(page, 50, 50)).toEqual([0, 0, 255]);
+    await page.keyboard.press("s");
+    const ghost = await viewRgb(page, 50, 50);
+    expect(Math.abs(ghost[0]! - RED_OVER_BLUE[0]!)).toBeLessThanOrEqual(1);
+  });
+
+  test("it follows the selected layer: selecting the background hides it", async ({ page }) => {
+    await page.getByTestId("layer-row").nth(1).click();
+    expect(await hooks(page).selectedName()).toBe("bg");
+    expect(await viewRgb(page, 50, 50)).toEqual([0, 0, 255]);
+  });
+
+  test("a Shift shape drawn in the ghosted area is kept", async ({ page }) => {
+    await cutPolygon(
+      page,
+      [
+        [20, 20],
+        [80, 20],
+        [80, 80],
+      ],
+      ["Shift"],
+    );
+    expect(await viewRgb(page, 70, 30)).toEqual([255, 0, 0]);
+    const px = await hooks(page).readPixels();
+    expect(Array.from(px.data.slice((30 * 400 + 70) * 4, (30 * 400 + 70) * 4 + 3))).toEqual([255, 0, 0]);
+  });
+});
+
 test.describe("scissors with touch", () => {
   test.use({ hasTouch: true });
 
