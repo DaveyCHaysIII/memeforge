@@ -6,7 +6,7 @@ Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a p
 - [x] Open both photos; double-click the person photo in the Files panel to place it over the background; press **S** → the Scissors button is highlighted, the cursor is a crosshair, and a hint at the bottom of the canvas says what to do
 - [x] Click 6–10 points around the person's face → a line joins the points and a dashed line follows the mouse from the last point
 - [x] Move the mouse back to the first point → the first point grows and lights up; click it → everything outside the shape disappears and the background shows through; the layer shows ✂ in the Layers panel
-- [ ] Ctrl+Z → the whole photo is back; Ctrl+Y → the cut-out returns
+- [x] Ctrl+Z → the whole photo is back; Ctrl+Y → the cut-out returns
 - [x] Start a new shape with 3 clicks, then press **Enter** → the shape closes. Try again and **double-click** the last point instead → it closes too
 - [x] Start a shape, click a few points, press **Backspace** twice → the last two points go away (the layer is not deleted); press **Esc** → the shape is cancelled and the previous cut-out stays as it was
 - [x] Hold the mouse button and drag around the face like a lasso, ending near where you started → it closes by itself when you let go, and the edge follows your drawing smoothly

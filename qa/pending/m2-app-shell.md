@@ -36,5 +36,5 @@ Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a p
 - [x] The topmost layer is listed first; click the eye → the layer hides and shows
 - [x] Double-click a layer name, type a new name, Enter → renamed; while typing, letters and Delete don't trigger tools or delete the layer
 - [x] Drag a layer row above or below another → the stacking order on the canvas changes
-- [ ] Duplicate button / Ctrl+J → a copy appears above and slightly offset; Delete button / Delete key → the selected layer is removed
+- [x] Duplicate button / Ctrl+J → a copy appears above and slightly offset; Delete button / Delete key → the selected layer is removed
 - [x] Drag the Opacity slider → the layer fades live; change Blend to Multiply → the layer darkens what's under it, and a "multiply" badge shows; then Ctrl+Z → undoes the blend change, even while the dropdown still has focus
