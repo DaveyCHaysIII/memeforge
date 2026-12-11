@@ -33,7 +33,9 @@ export interface TestHooks {
   newDocument(width: number, height: number): void;
   addRawLayer(image: RawImage, props?: LayerProps): string;
   /** The composited document; with `preview`, what is on screen (including a drag in progress). */
-  readPixels(preview?: boolean): RawImage;
+  readPixels(preview?: boolean, ghost?: { layerId: string; alpha: number }): RawImage;
+  /** Exactly what the viewport composites: the preview plus view-only aids such as the Scissors ghost. */
+  readViewPixels(): RawImage;
   /** The GPU mask for a cut-out on a layer of this size, one byte per pixel. */
   readMask(cutout: Cutout, width: number, height: number): RawImage;
   /** Bottom to top. */
@@ -75,8 +77,12 @@ export function installTestHooks(editor: Editor): void {
       editor.history.execute(addLayerCommand(layer));
       return id;
     },
-    readPixels(preview = false) {
-      const img = editor.compositor.readPixels(preview ? editor.displayDoc : editor.doc);
+    readPixels(preview = false, ghost) {
+      const img = editor.compositor.readPixels(preview ? editor.displayDoc : editor.doc, ghost ? { ghost } : {});
+      return { width: img.width, height: img.height, data: Array.from(img.data) };
+    },
+    readViewPixels() {
+      const img = editor.compositor.readPixels(editor.displayDoc, editor.viewOptions);
       return { width: img.width, height: img.height, data: Array.from(img.data) };
     },
     readMask(cutout, width, height) {

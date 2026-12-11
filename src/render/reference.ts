@@ -6,6 +6,7 @@
 import type { Doc, ImageId } from "../model/document";
 import { apply, invert, layerToDoc } from "../model/transform";
 import { compositePixel, type Rgba } from "./blend";
+import type { CompositeOptions } from "./compositor";
 import { referenceMask, sampleGray } from "./mask-reference";
 import { premultiply, type RgbaImage } from "./pixels";
 
@@ -38,7 +39,11 @@ function sampleLinear(img: RgbaImage, u: number, v: number): Rgba {
 }
 
 /** Composites `doc` and returns straight-alpha RGBA, like Compositor.readPixels(). */
-export function referenceComposite(doc: Doc, images: ReadonlyMap<ImageId, RgbaImage>): RgbaImage {
+export function referenceComposite(
+  doc: Doc,
+  images: ReadonlyMap<ImageId, RgbaImage>,
+  options: CompositeOptions = {},
+): RgbaImage {
   const { width, height } = doc;
   const acc = new Float64Array(width * height * 4);
 
@@ -52,6 +57,7 @@ export function referenceComposite(doc: Doc, images: ReadonlyMap<ImageId, RgbaIm
     const sy = Math.abs(layer.transform.scaleY);
     const mask = layer.cutout ? referenceMask(layer.cutout, layer.width, layer.height) : null;
     const invertMask = layer.cutout?.invert ?? false;
+    const ghost = options.ghost?.layerId === layer.id ? Math.min(1, Math.max(0, options.ghost.alpha)) : 0;
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -62,6 +68,7 @@ export function referenceComposite(doc: Doc, images: ReadonlyMap<ImageId, RgbaIm
         const s = sampleLinear(src, lx / layer.width, ly / layer.height);
         let m = mask ? sampleGray(mask, lx / layer.width, ly / layer.height) : 1;
         if (invertMask) m = 1 - m;
+        if (mask) m += (1 - m) * ghost;
         const k = cov * m * layer.opacity;
         const o = (y * width + x) * 4;
         const dst: Rgba = [acc[o]!, acc[o + 1]!, acc[o + 2]!, acc[o + 3]!];

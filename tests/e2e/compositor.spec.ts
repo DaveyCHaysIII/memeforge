@@ -11,13 +11,20 @@ interface FixtureLayer {
 }
 
 /** Builds the same document in the page (GPU) and in Node (CPU reference). */
-async function renderBoth(page: import("@playwright/test").Page, w: number, h: number, layers: FixtureLayer[]) {
+async function renderBoth(
+  page: import("@playwright/test").Page,
+  w: number,
+  h: number,
+  layers: FixtureLayer[],
+  ghost?: { index: number; alpha: number },
+) {
   const api = hooks(page);
   await api.newDocument(w, h);
   let doc: Doc = resizeCanvas(EMPTY_DOC, w, h);
   const images = new Map<string, RgbaImage>();
+  const pageIds: string[] = [];
   for (const [i, l] of layers.entries()) {
-    await api.addRawLayer(l.image, l.props);
+    pageIds.push(await api.addRawLayer(l.image, l.props));
     const id = `L${i}`;
     images.set(id, { width: l.image.width, height: l.image.height, data: Uint8Array.from(l.image.data) });
     doc = insertLayer(doc, {
@@ -34,8 +41,8 @@ async function renderBoth(page: import("@playwright/test").Page, w: number, h: n
       ...(l.props.cutout ? { cutout: l.props.cutout } : {}),
     });
   }
-  const gpu = await api.readPixels();
-  const cpu = referenceComposite(doc, images);
+  const gpu = await api.readPixels(false, ghost && { layerId: pageIds[ghost.index]!, alpha: ghost.alpha });
+  const cpu = referenceComposite(doc, images, ghost ? { ghost: { layerId: `L${ghost.index}`, alpha: ghost.alpha } } : {});
   return { gpu: { ...gpu, data: Uint8Array.from(gpu.data) }, cpu };
 }
 
@@ -81,6 +88,36 @@ test("GPU matches CPU reference: cut-out layers (hard, feathered, inverted, hole
   // sample lying exactly on the line can go either way (a quarter of the pixel's alpha).
   expect(over).toBeLessThan((gpu.data.length / 4) * 0.005);
   expect(maxChannelDiff(gpu, cpu)).toBeLessThanOrEqual(64);
+});
+
+test("GPU matches CPU reference: the Scissors ghost shows only that layer's hidden part", async ({ page }) => {
+  const { gpu, cpu } = await renderBoth(
+    page,
+    96,
+    72,
+    [
+      { image: gradient(96, 72), props: { transform: at(48, 36) } },
+      { image: rings(64), props: { transform: at(30, 34, 0.9, 0.4), cutout: SHAPES.hole! } },
+      { image: rings(64), props: { transform: at(66, 36, 1.1), cutout: { ...SHAPES.feathered!, invert: true }, opacity: 0.8 } },
+    ],
+    { index: 2, alpha: 0.3 },
+  );
+  let over = 0;
+  for (let i = 0; i < gpu.data.length; i += 4) {
+    let d = 0;
+    for (let c = 0; c < 4; c++) d = Math.max(d, Math.abs(gpu.data[i + c]! - cpu.data[i + c]!));
+    if (d > 4) over++;
+  }
+  expect(over).toBeLessThan((gpu.data.length / 4) * 0.005);
+  expect(maxChannelDiff(gpu, cpu)).toBeLessThanOrEqual(64);
+});
+
+test("golden: Scissors ghost on a cut-out layer", async ({ page }) => {
+  const api = hooks(page);
+  await api.newDocument(96, 64);
+  await api.addRawLayer(gradient(96, 64), { transform: at(48, 32) });
+  const id = await api.addRawLayer(rings(64), { transform: at(48, 32), cutout: SHAPES.hole! });
+  expect(await toPng(page, await api.readPixels(false, { layerId: id, alpha: 0.3 }))).toMatchSnapshot("ghost.png");
 });
 
 test("golden: cut-out layers", async ({ page }) => {

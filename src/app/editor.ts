@@ -25,7 +25,7 @@ import {
   type LayerPatch,
 } from "../model/document";
 import { pickImageFiles } from "../platform/files";
-import { Compositor } from "../render/compositor";
+import { Compositor, type CompositeOptions } from "../render/compositor";
 import { centered, clampZoom, fitView, zoomAt, type ViewState } from "../render/view";
 import { ScreenRenderer } from "../render/viewport";
 import { ScissorsTool } from "../tools/scissors-tool";
@@ -60,6 +60,9 @@ export type Listener = () => void;
 
 const NUDGE_MERGE_MS = 1000;
 
+/** How strongly the hidden part of a cut-out shows while the Scissors tool edits it. */
+export const SCISSORS_GHOST_ALPHA = 0.3;
+
 export class Editor {
   private lastNudgeAt = -Infinity;
   readonly images = new ImageStore();
@@ -77,6 +80,7 @@ export class Editor {
   private _preview: Doc | null = null;
   private _panelsHidden = false;
   private composited: Doc | null = null;
+  private compositedGhost = "";
   private lastDocSize = "0x0";
   private frame = 0;
   private picking = false;
@@ -140,6 +144,16 @@ export class Editor {
     return this._selected ? findLayer(this.displayDoc, this._selected) : undefined;
   }
 
+  /**
+   * Composite options for the on-screen view only. While Scissors is active, the hidden
+   * part of the selected layer's cut-out shows faintly so new shapes aren't drawn blind.
+   * Export and copy never use these.
+   */
+  get viewOptions(): CompositeOptions {
+    const layer = this._tool === "scissors" ? this.selectedLayer : undefined;
+    return layer?.cutout ? { ghost: { layerId: layer.id, alpha: SCISSORS_GHOST_ALPHA } } : {};
+  }
+
   get tool(): ToolId {
     return this._tool;
   }
@@ -194,7 +208,7 @@ export class Editor {
     this.scissors.cancel();
     this._selected = id && findLayer(this.doc, id) ? id : null;
     this.history.breakCoalescing();
-    this.emit();
+    this.requestRender();
   }
 
   setTool(tool: ToolId): void {
@@ -205,7 +219,7 @@ export class Editor {
     }
     if (tool !== this._tool) this.scissors.cancel();
     this._tool = tool;
-    this.emit();
+    this.requestRender();
   }
 
   togglePanels(): void {
@@ -473,9 +487,12 @@ export class Editor {
     }
     if (this.fitting) this._view = fitView(doc.width, doc.height, clientWidth, clientHeight);
     try {
-      if (doc !== this.composited) {
+      const options = this.viewOptions;
+      const ghostKey = options.ghost ? `${options.ghost.layerId}:${options.ghost.alpha}` : "";
+      if (doc !== this.composited || ghostKey !== this.compositedGhost) {
         this.composited = doc;
-        gpu.compositor.composite(doc);
+        this.compositedGhost = ghostKey;
+        gpu.compositor.composite(doc, options);
       }
       this.renderError = "";
       gpu.screen.draw(gpu.compositor.lastResult, this._view);

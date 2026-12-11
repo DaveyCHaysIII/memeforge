@@ -25,6 +25,15 @@ export type LayerSource = ImageBitmap | RgbaImage;
 
 export type SourceLookup = (id: ImageId) => LayerSource | undefined;
 
+/**
+ * Options for one composite. Only the on-screen view passes any: export and copy call
+ * composite()/readPixels() with none, so view aids never reach the user's image.
+ */
+export interface CompositeOptions {
+  /** Shows the hidden part of this layer's cut-out at `alpha` (0..1), so it can be edited. */
+  ghost?: { layerId: LayerId; alpha: number };
+}
+
 const LAYER_FS = /* glsl */ `#version 300 es
 precision highp float;
 uniform sampler2D u_dst;
@@ -32,6 +41,7 @@ uniform sampler2D u_src;
 uniform sampler2D u_mask;
 uniform bool u_hasMask;
 uniform bool u_invertMask;
+uniform float u_ghost;   // 0..1: how much of the cut-out's hidden part to show (view only)
 uniform mat3 u_docToLocal;
 uniform vec2 u_srcSize;
 uniform vec2 u_layerScale; // |scaleX|, |scaleY|: converts layer px to canvas px
@@ -50,6 +60,7 @@ void main() {
   if (u_hasMask) {
     mask = texture(u_mask, local / u_srcSize).r;
     if (u_invertMask) mask = 1.0 - mask;
+    mask += (1.0 - mask) * u_ghost;
   }
   vec4 src = texture(u_src, local / u_srcSize) * (cov * mask * u_opacity);
   outColor = compositePremul(u_blendMode, dst, src);
@@ -107,6 +118,7 @@ export class Compositor {
       "u_mask",
       "u_hasMask",
       "u_invertMask",
+      "u_ghost",
       "u_docToLocal",
       "u_srcSize",
       "u_layerScale",
@@ -125,7 +137,7 @@ export class Compositor {
   }
 
   /** Renders `doc` and returns the premultiplied result, or null for an empty document. */
-  composite(doc: Doc): RenderTarget | null {
+  composite(doc: Doc, options: CompositeOptions = {}): RenderTarget | null {
     const { gl } = this;
     if (doc.width === 0 || doc.height === 0) return (this.result = null);
     let [a, b] = this.ensureTargets(doc.width, doc.height);
@@ -147,7 +159,8 @@ export class Compositor {
       if (!layer.visible || layer.opacity <= 0) continue;
       const tex = this.textureFor(layer);
       if (!tex) continue;
-      this.drawLayer(layer, tex, a, b);
+      const ghost = options.ghost?.layerId === layer.id ? options.ghost.alpha : 0;
+      this.drawLayer(layer, tex, a, b, ghost);
       [a, b] = [b, a];
     }
 
@@ -162,9 +175,9 @@ export class Compositor {
   }
 
   /** Composites `doc` and reads it back as straight-alpha RGBA, rows top to bottom. */
-  readPixels(doc: Doc): RgbaImage {
+  readPixels(doc: Doc, options: CompositeOptions = {}): RgbaImage {
     const { gl } = this;
-    const src = this.composite(doc);
+    const src = this.composite(doc, options);
     if (!src) return { width: 0, height: 0, data: new Uint8Array(0) };
     const out = createRenderTarget(gl, src.width, src.height, gl.RGBA8);
     try {
@@ -194,7 +207,7 @@ export class Compositor {
     this.textures.delete(id);
   }
 
-  private drawLayer(layer: Layer, tex: WebGLTexture, from: RenderTarget, to: RenderTarget): void {
+  private drawLayer(layer: Layer, tex: WebGLTexture, from: RenderTarget, to: RenderTarget, ghost: number): void {
     const { gl } = this;
     const m = invert(layerToDoc(layer.transform, layer.width, layer.height));
     // GLSL mat3 is column-major.
@@ -212,6 +225,7 @@ export class Compositor {
     const mask = layer.cutout ? this.masks.get(layer.id) : undefined;
     gl.uniform1i(this.layerU.u_hasMask!, mask ? 1 : 0);
     gl.uniform1i(this.layerU.u_invertMask!, layer.cutout?.invert ? 1 : 0);
+    gl.uniform1f(this.layerU.u_ghost!, Math.min(1, Math.max(0, ghost)));
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, mask ? mask.target.texture : null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
