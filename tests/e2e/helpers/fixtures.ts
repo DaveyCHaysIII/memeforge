@@ -47,7 +47,8 @@ export function hooks(page: Page) {
   return {
     newDocument: (w: number, h: number) => call("newDocument", w, h),
     addRawLayer: (img: RawImage, props?: LayerProps) => call("addRawLayer", img, props),
-    readPixels: (preview?: boolean) => call("readPixels", preview),
+    readPixels: (preview?: boolean, ghost?: { layerId: string; alpha: number }) => call("readPixels", preview, ghost),
+    readViewPixels: () => call("readViewPixels"),
     readMask: (cutout: Cutout, w: number, h: number) => call("readMask", cutout, w, h),
     layerNames: () => call("layerNames"),
     layer: (name: string) => call("layer", name),
