@@ -81,6 +81,8 @@ export class Editor {
   private _panelsHidden = false;
   private composited: Doc | null = null;
   private compositedGhost = "";
+  /** compositor.generation right after our last composite, to notice composites by others. */
+  private compositedGeneration = -1;
   private lastDocSize = "0x0";
   private frame = 0;
   private picking = false;
@@ -489,10 +491,15 @@ export class Editor {
     try {
       const options = this.viewOptions;
       const ghostKey = options.ghost ? `${options.ghost.layerId}:${options.ghost.alpha}` : "";
-      if (doc !== this.composited || ghostKey !== this.compositedGhost) {
+      if (
+        doc !== this.composited ||
+        ghostKey !== this.compositedGhost ||
+        gpu.compositor.generation !== this.compositedGeneration
+      ) {
         this.composited = doc;
         this.compositedGhost = ghostKey;
         gpu.compositor.composite(doc, options);
+        this.compositedGeneration = gpu.compositor.generation;
       }
       this.renderError = "";
       gpu.screen.draw(gpu.compositor.lastResult, this._view);

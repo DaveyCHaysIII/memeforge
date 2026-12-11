@@ -373,6 +373,14 @@ test.describe("scissors: the hidden part shows faintly while editing", () => {
     expect(Array.from(px.data.slice((50 * 400 + 50) * 4, (50 * 400 + 50) * 4 + 3))).toEqual([0, 0, 255]);
   });
 
+  test("reading the image (as export will) doesn't drop the ghost from the screen", async ({ page }) => {
+    await hooks(page).render();
+    const before = await page.getByTestId("canvas").screenshot();
+    await hooks(page).readPixels(); // composites without the ghost
+    await hooks(page).render(); // same document: must not reuse that result
+    expect(await page.getByTestId("canvas").screenshot()).toEqual(before);
+  });
+
   test("switching to Move hides it again; back to Scissors shows it", async ({ page }) => {
     await page.keyboard.press("v");
     expect(await viewRgb(page, 50, 50)).toEqual([0, 0, 255]);

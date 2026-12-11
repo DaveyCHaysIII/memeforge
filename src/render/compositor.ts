@@ -105,6 +105,7 @@ export class Compositor {
   private readonly maskRenderer: MaskRenderer;
   private targets: [RenderTarget, RenderTarget] | null = null;
   private result: RenderTarget | null = null;
+  private _generation = 0;
   readonly maxTextureSize: number;
 
   constructor(
@@ -139,6 +140,7 @@ export class Compositor {
   /** Renders `doc` and returns the premultiplied result, or null for an empty document. */
   composite(doc: Doc, options: CompositeOptions = {}): RenderTarget | null {
     const { gl } = this;
+    this._generation++;
     if (doc.width === 0 || doc.height === 0) return (this.result = null);
     let [a, b] = this.ensureTargets(doc.width, doc.height);
     this.updateMasks(doc);
@@ -167,6 +169,14 @@ export class Compositor {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindVertexArray(null);
     return (this.result = a);
+  }
+
+  /**
+   * Counts composite() calls. A caller that caches lastResult checks this to tell whether
+   * someone else (e.g. export) has composited since, replacing the result.
+   */
+  get generation(): number {
+    return this._generation;
   }
 
   /** The target from the last composite() call. */

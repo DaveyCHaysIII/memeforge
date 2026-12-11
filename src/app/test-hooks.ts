@@ -32,7 +32,10 @@ export interface LayerInfo {
 export interface TestHooks {
   newDocument(width: number, height: number): void;
   addRawLayer(image: RawImage, props?: LayerProps): string;
-  /** The composited document; with `preview`, what is on screen (including a drag in progress). */
+  /**
+   * The composited document; with `preview`, the preview document (a drag in progress).
+   * Never includes view-only aids such as the Scissors ghost unless `ghost` is passed.
+   */
   readPixels(preview?: boolean, ghost?: { layerId: string; alpha: number }): RawImage;
   /** Exactly what the viewport composites: the preview plus view-only aids such as the Scissors ghost. */
   readViewPixels(): RawImage;
