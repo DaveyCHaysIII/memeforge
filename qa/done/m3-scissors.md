@@ -11,7 +11,7 @@ Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a p
 - [x] Start a shape, click a few points, press **Backspace** twice → the last two points go away (the layer is not deleted); press **Esc** → the shape is cancelled and the previous cut-out stays as it was
 - [x] Hold the mouse button and drag around the face like a lasso, ending near where you started → it closes by itself when you let go, and the edge follows your drawing smoothly
 - [x] Mix the two: click a few points, then hold and drag for a curved part, let go, click a few more points, press Enter → one shape with both straight and curved parts
-- [ ] Hold **Shift** and draw a second shape elsewhere on the photo → that part is kept as well; hold **Alt** and draw a small shape inside the face → it cuts a hole you can see through
+- [x] Hold **Shift** and draw a second shape elsewhere on the photo → that part is kept as well; hold **Alt** and draw a small shape inside the face → it cuts a hole you can see through
 - [x] Draw a plain new shape (no Shift or Alt) away from the existing points → it replaces the whole cut-out
 
 **Fixing a cut-out**
