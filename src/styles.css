@@ -63,9 +63,9 @@ button, input, select { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--line);
 }
 
-.brand { font-weight: 700; letter-spacing: 0.02em; margin-right: 6px; }
+.brand { flex: none; font-weight: 700; letter-spacing: 0.02em; margin-right: 6px; white-space: nowrap; }
 
-.tools { display: flex; gap: 2px; }
+.tools { display: flex; flex: none; gap: 2px; }
 
 .tool {
   display: flex;
@@ -82,7 +82,7 @@ button, input, select { font: inherit; color: inherit; }
 .tool:hover { background: var(--panel-2); }
 .tool.active { background: var(--accent-soft); border-color: var(--accent); }
 .tool[aria-disabled="true"] { opacity: 0.45; }
-.tool-label { font-size: 12px; }
+.tool-label { font-size: 12px; white-space: nowrap; }
 
 .tool-options {
   display: flex;
@@ -92,7 +92,16 @@ button, input, select { font: inherit; color: inherit; }
   padding-left: 12px;
   border-left: 1px solid var(--line);
   min-height: 28px;
+  /* Never wrap or clip: if the options still don't fit, they scroll sideways. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* overflow also clips vertically: leave room for the controls' focus rings. */
+  padding-block: 3px;
 }
+
+.tool-options > * { flex: none; }
 
 .tool-options .muted { margin-right: 6px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -279,12 +288,26 @@ kbd { padding: 1px 5px; border: 1px solid var(--muted); border-radius: 3px; font
   text-overflow: ellipsis;
   pointer-events: none;
 }
-.opt.text { width: auto; padding: 0 8px; font-size: 12px; color: inherit; }
-.opt-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 0 6px; }
+.opt.text { width: auto; padding: 0 8px; font-size: 12px; color: inherit; white-space: nowrap; }
+.opt-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 0 6px; white-space: nowrap; }
 .opt-field input[type="range"] { width: 90px; accent-color: var(--accent); }
 .opt-field output { min-width: 34px; color: var(--muted); }
 .opt-field:has(input:disabled) { opacity: 0.45; }
 .viewport.tool-scissors canvas { cursor: crosshair; }
+
+/* Narrow windows: tool buttons go icon-only (their tooltips keep the name and key), then
+   the wordmark hides and the Feather slider shortens, so the Scissors options fit down to
+   the 800 px minimum window width. With labels, the Scissors tool bar needs about 1250 px;
+   the default window is 1280 px (src-tauri/tauri.conf.json), so labels show there. */
+@media (max-width: 1259px) {
+  .tool-label { display: none; }
+  .tool { padding: 0 8px; }
+}
+@media (max-width: 960px) {
+  .brand { display: none; } /* the window title already names the app */
+  .opt-field input[type="range"] { width: 64px; }
+  .toolbar { gap: 8px; }
+}
 .cut-badge { font-size: 12px; color: var(--muted); }
 .overlay .cut { fill: none; stroke: #fff; stroke-width: 1; }
 .overlay .cut-dash { fill: none; stroke: #000; stroke-width: 1; stroke-dasharray: 4 4; }
