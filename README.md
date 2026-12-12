@@ -27,6 +27,8 @@ release must have them all checked off. See [`docs/WORKFLOW.md`](docs/WORKFLOW.m
 
 ## Development
 
+New to the code? [`docs/CODE-MAP.md`](docs/CODE-MAP.md) is a guided reading route through it.
+
 Requires Node 22 and Rust (stable).
 
 ```bash
