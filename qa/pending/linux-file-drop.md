@@ -1,4 +1,4 @@
-# QA: Drag-and-drop: from the desktop (including Linux) and inside the app  (PR #<number>)
+# QA: Drag-and-drop: from the desktop (including Linux) and inside the app  (PR #24)
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have two photos in a folder.
 
