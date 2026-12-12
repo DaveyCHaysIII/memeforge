@@ -53,8 +53,10 @@ export function onNativeFileDrop(handlers: NativeDropHandlers): () => void {
             payload.paths.map(async (path) => {
               const name = path.split(/[\\/]/).pop() ?? path;
               try {
-                const bytes = await invoke<ArrayBuffer>("read_dropped_file", { path });
-                return new File([bytes], name);
+                // Raw bytes arrive as an ArrayBuffer, or, where Tauri falls back to its JSON
+                // message channel (seen on Linux), as an array of numbers.
+                const bytes = await invoke<ArrayBuffer | number[]>("read_dropped_file", { path });
+                return new File([bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes)], name);
               } catch (err) {
                 console.warn(`Couldn't read dropped file ${path}:`, err);
                 return new File([], name);
