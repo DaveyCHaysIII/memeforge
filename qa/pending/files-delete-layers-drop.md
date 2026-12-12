@@ -1,4 +1,4 @@
-# QA: Remove files with Delete; drop desktop photos on the Layers panel  (PR #<number>)
+# QA: Remove files with Delete; drop desktop photos on the Layers panel  (PR #28)
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have three photos in a folder.
 
