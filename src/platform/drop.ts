@@ -1,0 +1,76 @@
+/**
+ * Files dropped from the desktop where the webview can't read them itself.
+ *
+ * On Linux, WebKitGTK reports a file manager drop as a bare link list with no file data,
+ * so the page can't import it. There, native drag-and-drop is on
+ * (src-tauri/tauri.linux.conf.json): Tauri reports the drop with file paths, and Rust
+ * reads each file for us (`read_dropped_file`, which reads only dropped paths). On
+ * Windows and in the browser, ordinary HTML drop events carry the files and this does
+ * nothing.
+ */
+
+export interface NativeDropHandlers {
+  /** A desktop drag is over the window at (x, y), in CSS pixels from the window's top-left. */
+  over(x: number, y: number): void;
+  /** The drag left the window or was cancelled. */
+  leave(): void;
+  /** Files were dropped at (x, y). A file that couldn't be read is passed empty, so the import reports it by name. */
+  drop(files: File[], x: number, y: number): void;
+}
+
+interface FilesDropped {
+  paths: string[];
+  /** Physical pixels from the webview's top-left. */
+  x: number;
+  y: number;
+}
+
+/** Starts listening for native drops. Returns a function that stops listening. */
+export function onNativeFileDrop(handlers: NativeDropHandlers): () => void {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  const stops: (() => void)[] = [];
+  let stopped = false;
+  const keep = (stop: () => void) => (stopped ? stop() : stops.push(stop));
+
+  void (async () => {
+    try {
+      const [{ getCurrentWebview }, { listen }, { invoke }] = await Promise.all([
+        import("@tauri-apps/api/webview"),
+        import("@tauri-apps/api/event"),
+        import("@tauri-apps/api/core"),
+      ]);
+      keep(
+        await getCurrentWebview().onDragDropEvent(({ payload }) => {
+          const ratio = window.devicePixelRatio || 1;
+          if (payload.type === "enter" || payload.type === "over") handlers.over(payload.position.x / ratio, payload.position.y / ratio);
+          else if (payload.type === "leave") handlers.leave();
+        }),
+      );
+      keep(
+        await listen<FilesDropped>("memeforge://files-dropped", async ({ payload }) => {
+          const ratio = window.devicePixelRatio || 1;
+          const files = await Promise.all(
+            payload.paths.map(async (path) => {
+              const name = path.split(/[\\/]/).pop() ?? path;
+              try {
+                const bytes = await invoke<ArrayBuffer>("read_dropped_file", { path });
+                return new File([bytes], name);
+              } catch (err) {
+                console.warn(`Couldn't read dropped file ${path}:`, err);
+                return new File([], name);
+              }
+            }),
+          );
+          handlers.drop(files, payload.x / ratio, payload.y / ratio);
+        }),
+      );
+    } catch (err) {
+      console.warn("Native file drop is unavailable:", err);
+    }
+  })();
+
+  return () => {
+    stopped = true;
+    for (const stop of stops.splice(0)) stop();
+  };
+}

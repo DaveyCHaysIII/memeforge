@@ -2,6 +2,7 @@
  * Pointer, wheel and drop handling for the canvas area: zoom toward the cursor, pan with
  * Space-drag or middle-drag, route other drags to the active tool, and accept files.
  */
+import { onNativeFileDrop } from "../platform/drop";
 import { panBy, screenToDoc, wheelFactor } from "../render/view";
 import { MoveTool, type HandleId } from "../tools/move-tool";
 import type { Editor } from "./editor";
@@ -183,28 +184,47 @@ export function attachCanvasInput(
     depth = Math.max(0, depth - 1);
     if (depth === 0) onDragFiles(false);
   };
+  /** Into an empty canvas the first file becomes the canvas and the rest are centred on it. */
+  const dropPoint = (e: { clientX: number; clientY: number }) => {
+    const [x, y] = docPoint(e);
+    return editor.doc.width > 0 ? { x, y } : undefined;
+  };
   const onDrop = (e: DragEvent) => {
     if (!accepts(e)) return;
     e.preventDefault();
     e.stopPropagation();
     depth = 0;
     onDragFiles(false);
-    const [x, y] = docPoint(e);
-    // Into an empty canvas the first file becomes the canvas and the rest are centred on it.
-    const at = editor.doc.width > 0 ? { x, y } : undefined;
+    const at = dropPoint(e);
     const fileId = e.dataTransfer?.getData(FILE_DRAG_TYPE);
     if (fileId) editor.placeFile(fileId, at);
     else void editor.import(Array.from(e.dataTransfer?.files ?? []), { at });
   };
 
-  const onWindowDragOver = (e: DragEvent) => {
-    if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) e.preventDefault();
-  };
+  // Every drop that reaches the window is handled here, whatever it carries, so the webview
+  // never opens it itself and replaces the app. That happens with a link dragged from a
+  // browser, and on Linux with every file manager drop (WebKitGTK reports those as a bare
+  // link list, not as files). Files among it go to the Files panel.
+  const onWindowDragOver = (e: DragEvent) => e.preventDefault();
   const onWindowDrop = (e: DragEvent) => {
-    if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
     e.preventDefault();
     void editor.import(Array.from(e.dataTransfer?.files ?? []));
   };
+
+  // Linux: desktop drops arrive natively instead (see src/platform/drop.ts).
+  const inArea = (x: number, y: number) => {
+    const r = area.getBoundingClientRect();
+    return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+  };
+  const stopNativeDrop = onNativeFileDrop({
+    over: (x, y) => onDragFiles(inArea(x, y)),
+    leave: () => onDragFiles(false),
+    drop: (files, x, y) => {
+      onDragFiles(false);
+      if (inArea(x, y)) void editor.import(files, { at: dropPoint({ clientX: x, clientY: y }) });
+      else void editor.import(files);
+    },
+  });
 
   area.addEventListener("wheel", onWheel, { passive: false });
   area.addEventListener("pointerdown", onPointerDown);
@@ -248,6 +268,7 @@ export function attachCanvasInput(
       window.removeEventListener("pointerdown", onWindowPointerDown, true);
       window.removeEventListener("dragover", onWindowDragOver);
       window.removeEventListener("drop", onWindowDrop);
+      stopNativeDrop();
     },
   };
 }
