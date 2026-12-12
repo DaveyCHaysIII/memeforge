@@ -1,7 +1,8 @@
 name: Release
 
 # Merging dev into main publishes a versioned release. The version comes from
-# package.json; bump it in the release PR.
+# package.json; bump it on dev before merging the release PR (the version-is-new
+# check in qa-gates.yml enforces this).
 
 on:
   push:
