@@ -48,8 +48,11 @@ export class FileLibrary {
     return file;
   }
 
-  setThumb(id: string, thumbUrl: string): void {
+  /** Stores a file's thumbnail. Returns false if the file is gone (removed meanwhile). */
+  setThumb(id: string, thumbUrl: string): boolean {
+    if (!this.get(id)) return false;
     this.entries = this.entries.map((f) => (f.id === id ? { ...f, thumbUrl } : f));
+    return true;
   }
 }
 

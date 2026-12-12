@@ -86,9 +86,10 @@ function swallowNextClick(): void {
     e.stopPropagation();
     e.preventDefault();
   };
+  // A click, if one comes, comes before the next press; if none came, stop waiting then.
+  const stopWaiting = () => window.removeEventListener("click", swallow, true);
   window.addEventListener("click", swallow, { capture: true, once: true });
-  // No click follows when the release is over a different element: stop waiting.
-  setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+  window.addEventListener("pointerdown", stopWaiting, { capture: true, once: true });
 }
 
 /** The element under a client point that matches `selector`, if any. */

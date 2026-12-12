@@ -320,8 +320,14 @@ export class Editor {
     const i = list.findIndex((f) => f.id === fileId);
     const file = this.files.remove(fileId);
     if (!file) return;
-    if (file.thumbUrl) URL.revokeObjectURL(file.thumbUrl);
-    if (!this.history.references(file.imageId)) this.releaseImages([file.imageId]);
+    if (this.history.references(file.imageId)) {
+      // Layers placed from it still show its thumbnail; keep it until their image is freed.
+      if (file.thumbUrl && !this.imageThumbs.has(file.imageId)) this.imageThumbs.set(file.imageId, file.thumbUrl);
+      else if (file.thumbUrl) URL.revokeObjectURL(file.thumbUrl);
+    } else {
+      if (file.thumbUrl) URL.revokeObjectURL(file.thumbUrl);
+      this.releaseImages([file.imageId]);
+    }
     if (this._selectedFile === fileId) {
       const rest = this.files.list;
       this._selectedFile = rest[Math.min(i, rest.length - 1)]?.id ?? null;

@@ -78,6 +78,8 @@ export function LayersPanel({ editor }: { editor: Editor }) {
                   end: (x, y) => {
                     setDragOver(null);
                     const to = rowAt(x, y);
+                    // The dragged layer ends up selected, as a click on it would.
+                    editor.select(layer.id);
                     if (to !== null && to !== index) editor.reorderLayer(layer.id, to);
                   },
                   cancel: () => setDragOver(null),

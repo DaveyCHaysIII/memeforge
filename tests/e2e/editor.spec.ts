@@ -333,9 +333,14 @@ test.describe("files panel", () => {
 
   test("a layer placed from a removed file still draws, through undo and redo", async ({ page }) => {
     const before = await hooks(page).readPixels();
+    const stickerThumb = page.getByTestId("layer-row").nth(0).locator(".thumb img");
+    await expect(stickerThumb).toHaveCount(1);
     await items(page).nth(1).click();
     await page.keyboard.press("Delete");
     expect(await hooks(page).fileNames()).toEqual(["bg"]);
+    // The layer keeps its thumbnail, and it still loads (the URL wasn't revoked).
+    await expect(stickerThumb).toHaveCount(1);
+    expect(await stickerThumb.evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth))).toBeGreaterThan(0);
     expect(await hooks(page).readPixels()).toEqual(before);
     await page.keyboard.press("Control+z");
     await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "1");
@@ -422,6 +427,14 @@ test.describe("layers panel", () => {
     expect(await hooks(page).layerNames()).toEqual(["bg", "sticker"]);
     await page.keyboard.press("Control+[");
     expect(await hooks(page).layerNames()).toEqual(["sticker", "bg"]);
+  });
+
+  test("dragging a layer row selects that layer", async ({ page }) => {
+    await rows(page).nth(1).click();
+    expect(await hooks(page).selectedName()).toBe("bg");
+    await rows(page).nth(0).dragTo(rows(page).nth(1));
+    expect(await hooks(page).layerNames()).toEqual(["sticker", "bg"]);
+    expect(await hooks(page).selectedName()).toBe("sticker");
   });
 
   test("duplicate and delete (buttons and keys)", async ({ page }) => {
