@@ -24,6 +24,9 @@ export function trackPointerDrag(down: PointerEvent, h: PointerDragHandlers): vo
   if (down.button !== 0) return;
   const id = down.pointerId;
   let dragging = false;
+  // Captured once the press becomes a drag (not before, so clicks and double-clicks on
+  // children keep their targets), so the release reaches us even outside the window.
+  const el = down.currentTarget instanceof Element ? down.currentTarget : null;
 
   const stop = () => {
     window.removeEventListener("pointermove", onMove, true);
@@ -33,9 +36,17 @@ export function trackPointerDrag(down: PointerEvent, h: PointerDragHandlers): vo
   };
   const onMove = (e: PointerEvent) => {
     if (e.pointerId !== id) return;
+    // The button came up where we didn't see it (outside the window, before capture):
+    // the drop was somewhere else, so drop nothing.
+    if (e.buttons === 0) return onCancel(e);
     if (!dragging) {
       if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < DRAG_THRESHOLD) return;
       dragging = true;
+      try {
+        el?.setPointerCapture(id);
+      } catch {
+        // The pointer is already gone; the buttons check above still ends the drag.
+      }
       h.start?.(e.clientX, e.clientY);
     }
     e.preventDefault(); // no text selection while dragging

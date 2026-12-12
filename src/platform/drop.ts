@@ -7,6 +7,10 @@
  * reads each file for us (`read_dropped_file`, which reads only dropped paths). On
  * Windows and in the browser, ordinary HTML drop events carry the files and this does
  * nothing.
+ *
+ * Positions are used as given. Tauri labels them physical pixels, but on Linux (the only
+ * place this runs) wry passes GTK widget coordinates through unscaled, which are CSS
+ * pixels, so dividing by devicePixelRatio would be wrong on a scaled display.
  */
 
 export interface NativeDropHandlers {
@@ -14,13 +18,15 @@ export interface NativeDropHandlers {
   over(x: number, y: number): void;
   /** The drag left the window or was cancelled. */
   leave(): void;
+  /** Whether a dropped file is worth reading, by name. Others are passed empty without being read. */
+  wants(name: string): boolean;
   /** Files were dropped at (x, y). A file that couldn't be read is passed empty, so the import reports it by name. */
   drop(files: File[], x: number, y: number): void;
 }
 
 interface FilesDropped {
   paths: string[];
-  /** Physical pixels from the webview's top-left. */
+  /** From the webview's top-left, as Tauri reports it. */
   x: number;
   y: number;
 }
@@ -41,17 +47,16 @@ export function onNativeFileDrop(handlers: NativeDropHandlers): () => void {
       ]);
       keep(
         await getCurrentWebview().onDragDropEvent(({ payload }) => {
-          const ratio = window.devicePixelRatio || 1;
-          if (payload.type === "enter" || payload.type === "over") handlers.over(payload.position.x / ratio, payload.position.y / ratio);
+          if (payload.type === "enter" || payload.type === "over") handlers.over(payload.position.x, payload.position.y);
           else if (payload.type === "leave") handlers.leave();
         }),
       );
       keep(
         await listen<FilesDropped>("memeforge://files-dropped", async ({ payload }) => {
-          const ratio = window.devicePixelRatio || 1;
           const files = await Promise.all(
             payload.paths.map(async (path) => {
               const name = path.split(/[\\/]/).pop() ?? path;
+              if (!handlers.wants(name)) return new File([], name);
               try {
                 // Raw bytes arrive as an ArrayBuffer, or, where Tauri falls back to its JSON
                 // message channel (seen on Linux), as an array of numbers.
@@ -63,7 +68,8 @@ export function onNativeFileDrop(handlers: NativeDropHandlers): () => void {
               }
             }),
           );
-          handlers.drop(files, payload.x / ratio, payload.y / ratio);
+          if (stopped) return;
+          handlers.drop(files, payload.x, payload.y);
         }),
       );
     } catch (err) {

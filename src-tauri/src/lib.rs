@@ -26,18 +26,29 @@ struct FilesDropped {
     y: f64,
 }
 
-/// Returns the bytes of a file, if it is one the user dropped.
-fn read_if_dropped(dropped: &HashSet<PathBuf>, path: &Path) -> Result<Vec<u8>, String> {
+/// Largest dropped file we read. Far above any photo, well below what would exhaust memory.
+const MAX_DROPPED_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Returns the bytes of a file, if it is one the user dropped and not absurdly large.
+fn read_if_dropped(dropped: &HashSet<PathBuf>, path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     if !dropped.contains(path) {
         return Err(format!("{} was not dropped on the window", path.display()));
+    }
+    let size = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+    if size > max_bytes {
+        return Err(format!("{} is too large ({size} bytes)", path.display()));
     }
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Async, so the read runs off the main thread and a big file doesn't freeze the window.
 #[tauri::command]
-fn read_dropped_file(path: PathBuf, state: tauri::State<'_, DroppedFiles>) -> Result<tauri::ipc::Response, String> {
+async fn read_dropped_file(path: PathBuf, state: tauri::State<'_, DroppedFiles>) -> Result<tauri::ipc::Response, String> {
     let dropped = state.0.lock().map_err(|e| e.to_string())?.clone();
-    read_if_dropped(&dropped, &path).map(tauri::ipc::Response::new)
+    tauri::async_runtime::spawn_blocking(move || read_if_dropped(&dropped, &path, MAX_DROPPED_BYTES))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(tauri::ipc::Response::new)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -75,8 +86,8 @@ mod tests {
         std::fs::write(&other_path, b"secret").unwrap();
         let dropped: HashSet<PathBuf> = [dropped_path.clone()].into();
 
-        assert_eq!(read_if_dropped(&dropped, &dropped_path).unwrap(), b"png bytes");
-        assert!(read_if_dropped(&dropped, &other_path).unwrap_err().contains("was not dropped"));
+        assert_eq!(read_if_dropped(&dropped, &dropped_path, 1024).unwrap(), b"png bytes");
+        assert!(read_if_dropped(&dropped, &other_path, 1024).unwrap_err().contains("was not dropped"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -84,6 +95,16 @@ mod tests {
     fn reports_a_missing_dropped_file() {
         let path = std::env::temp_dir().join("memeforge-drop-test-missing.png");
         let dropped: HashSet<PathBuf> = [path.clone()].into();
-        assert!(read_if_dropped(&dropped, &path).is_err());
+        assert!(read_if_dropped(&dropped, &path, 1024).is_err());
+    }
+
+    #[test]
+    fn refuses_an_oversized_dropped_file() {
+        let path = std::env::temp_dir().join(format!("memeforge-drop-test-big-{}.png", std::process::id()));
+        std::fs::write(&path, [0u8; 16]).unwrap();
+        let dropped: HashSet<PathBuf> = [path.clone()].into();
+        assert!(read_if_dropped(&dropped, &path, 8).unwrap_err().contains("too large"));
+        assert_eq!(read_if_dropped(&dropped, &path, 16).unwrap().len(), 16);
+        std::fs::remove_file(&path).unwrap();
     }
 }

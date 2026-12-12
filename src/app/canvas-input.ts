@@ -3,6 +3,7 @@
  * Space-drag or middle-drag, route other drags to the active tool, and accept files.
  */
 import { onNativeFileDrop } from "../platform/drop";
+import { isImageName } from "./import";
 import { panBy, screenToDoc, wheelFactor } from "../render/view";
 import { MoveTool, type HandleId } from "../tools/move-tool";
 import type { Editor } from "./editor";
@@ -200,6 +201,8 @@ export function attachCanvasInput(
   // link list, not as files). Files among it go to the Files panel.
   const onWindowDragOver = (e: DragEvent) => e.preventDefault();
   const onWindowDrop = (e: DragEvent) => {
+    // Text dragged into a text field (the layer rename box) is still inserted as usual.
+    if (isTyping(e.target) && !e.dataTransfer?.types.includes("Files")) return;
     e.preventDefault();
     void editor.import(Array.from(e.dataTransfer?.files ?? []));
   };
@@ -210,6 +213,7 @@ export function attachCanvasInput(
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
   };
   const stopNativeDrop = onNativeFileDrop({
+    wants: isImageName,
     over: (x, y) => onDragFiles(inArea(x, y)),
     leave: () => onDragFiles(false),
     drop: (files, x, y) => {
