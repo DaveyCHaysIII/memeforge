@@ -16,7 +16,7 @@
 export interface NativeDropHandlers {
   /** A desktop drag is over the window at (x, y), in CSS pixels from the window's top-left. */
   over(x: number, y: number): void;
-  /** The drag left the window or was cancelled. */
+  /** The drag left the window, was cancelled or was dropped. */
   leave(): void;
   /** Whether a dropped file is worth reading, by name. Others are passed empty without being read. */
   wants(name: string): boolean;
@@ -31,6 +31,40 @@ interface FilesDropped {
   y: number;
 }
 
+export interface NativeHoverHandlers {
+  /** A desktop drag is over the window at (x, y), in CSS pixels from the window's top-left. */
+  over(x: number, y: number): void;
+  /** The drag left the window, was cancelled or was dropped. */
+  leave(): void;
+}
+
+/**
+ * Follows a desktop drag over the window without handling its drop, for highlights such
+ * as the Files panel's. Returns a function that stops listening.
+ */
+export function onNativeFileHover(handlers: NativeHoverHandlers): () => void {
+  if (!("__TAURI_INTERNALS__" in window)) return () => {};
+  let stop: (() => void) | undefined;
+  let stopped = false;
+  void (async () => {
+    try {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      const unlisten = await getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (payload.type === "enter" || payload.type === "over") handlers.over(payload.position.x, payload.position.y);
+        else handlers.leave();
+      });
+      if (stopped) unlisten();
+      else stop = unlisten;
+    } catch (err) {
+      console.warn("Native file drag is unavailable:", err);
+    }
+  })();
+  return () => {
+    stopped = true;
+    stop?.();
+  };
+}
+
 /** Starts listening for native drops. Returns a function that stops listening. */
 export function onNativeFileDrop(handlers: NativeDropHandlers): () => void {
   if (!("__TAURI_INTERNALS__" in window)) return () => {};
@@ -40,17 +74,8 @@ export function onNativeFileDrop(handlers: NativeDropHandlers): () => void {
 
   void (async () => {
     try {
-      const [{ getCurrentWebview }, { listen }, { invoke }] = await Promise.all([
-        import("@tauri-apps/api/webview"),
-        import("@tauri-apps/api/event"),
-        import("@tauri-apps/api/core"),
-      ]);
-      keep(
-        await getCurrentWebview().onDragDropEvent(({ payload }) => {
-          if (payload.type === "enter" || payload.type === "over") handlers.over(payload.position.x, payload.position.y);
-          else if (payload.type === "leave") handlers.leave();
-        }),
-      );
+      keep(onNativeFileHover(handlers));
+      const [{ listen }, { invoke }] = await Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")]);
       keep(
         await listen<FilesDropped>("memeforge://files-dropped", async ({ payload }) => {
           const files = await Promise.all(
