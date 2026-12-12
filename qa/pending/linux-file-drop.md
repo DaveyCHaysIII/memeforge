@@ -1,0 +1,29 @@
+# QA: Drag-and-drop: from the desktop (including Linux) and inside the app  (PR #24)
+
+Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have two photos in a folder.
+
+Tested on: <Windows version, machine, GPU>
+
+- [ ] Drag a photo from Explorer onto the empty canvas → it opens as the canvas, as before
+- [ ] Drag a second photo from Explorer onto the canvas → it's placed as a new layer where you let go
+- [ ] Drag a photo from Explorer onto the Files panel → it's added to the Files panel
+- [ ] In a web browser, drag a link or an image from a page onto MemeForge and let go → nothing happens; MemeForge stays as it was (before, this could replace the whole app with the page)
+- [ ] Drag an entry from the Files panel onto the canvas → a small thumbnail follows the pointer, outlined when over the canvas; let go → the image is placed as a layer where you let go
+- [ ] Start that drag again and press **Esc** before letting go → the thumbnail disappears and nothing is added
+- [ ] Start that drag again, move the pointer outside the MemeForge window, let go there, then move back over the canvas → the thumbnail is gone and nothing is added
+- [ ] With two or more layers, drag a layer row up or down in the Layers panel → the row under the pointer is highlighted; let go → the layer moves there. Clicking the eye button or double-clicking a name to rename still works
+
+## Linux (optional)
+
+Doesn't block a release. Leave it unticked if you didn't check Linux; the release notes will
+say "not tested".
+
+Tested on: <distro and version, X11 or Wayland, GPU>
+
+- [ ] Run the `.AppImage` and drag a photo from the file manager onto the empty canvas → it opens as the canvas; the app is not replaced by the bare image
+- [ ] Drag a second photo onto the canvas → it's placed as a new layer where you let go; while dragging over the canvas, the drop highlight shows
+- [ ] Drag a photo onto the Files panel → it's added to the Files panel
+- [ ] Drag an entry from the Files panel onto the canvas → it's placed as a layer (dragging inside the app still works)
+- [ ] With two layers, drag one above the other in the Layers panel → their order changes
+- [ ] If your display is scaled (for example 150% or 200%): drag a photo onto the right-hand side of the canvas → it lands where you let go, not up and to the left of it
+- [ ] Drag a file that isn't an image (a .txt or .pdf) onto the window → a message says it couldn't be opened, and the app stays as it was

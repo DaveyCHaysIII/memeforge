@@ -1,11 +1,21 @@
 import { useState } from "preact/hooks";
-import { FILE_DRAG_TYPE } from "../app/canvas-input";
 import type { Editor } from "../app/editor";
 import { Icon } from "./icons";
+import { hitTest, trackPointerDrag } from "./pointer-drag";
+
+/** A Files panel entry being dragged toward the canvas, drawn as a thumbnail under the pointer. */
+interface FileDrag {
+  thumbUrl: string | undefined;
+  x: number;
+  y: number;
+  overCanvas: boolean;
+}
 
 export function FilesPanel({ editor }: { editor: Editor }) {
   const [dropping, setDropping] = useState(false);
+  const [drag, setDrag] = useState<FileDrag | null>(null);
   const files = editor.files.list;
+  const overCanvas = (x: number, y: number) => hitTest(x, y, '[data-testid="viewport"]') !== null;
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
   return (
@@ -45,13 +55,18 @@ export function FilesPanel({ editor }: { editor: Editor }) {
               key={f.id}
               class="file"
               data-testid="file-item"
-              draggable
               title={`${f.name} · ${f.width}×${f.height}\nDouble-click or drag onto the canvas to add as a layer`}
               onDblClick={() => editor.placeFile(f.id)}
-              onDragStart={(e) => {
-                e.dataTransfer?.setData(FILE_DRAG_TYPE, f.id);
-                if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
-              }}
+              onPointerDown={(e) =>
+                trackPointerDrag(e, {
+                  move: (x, y) => setDrag({ thumbUrl: f.thumbUrl, x, y, overCanvas: overCanvas(x, y) }),
+                  end: (x, y) => {
+                    setDrag(null);
+                    if (overCanvas(x, y)) editor.placeFileAt(f.id, x, y);
+                  },
+                  cancel: () => setDrag(null),
+                })
+              }
             >
               <div class="thumb">{f.thumbUrl ? <img src={f.thumbUrl} alt="" draggable={false} /> : null}</div>
               <div class="file-meta">
@@ -63,6 +78,15 @@ export function FilesPanel({ editor }: { editor: Editor }) {
             </li>
           ))}
         </ul>
+      )}
+      {drag && (
+        <div
+          class={`file-drag-ghost${drag.overCanvas ? " over-canvas" : ""}`}
+          data-testid="file-drag-ghost"
+          style={{ left: `${drag.x}px`, top: `${drag.y}px` }}
+        >
+          {drag.thumbUrl ? <img src={drag.thumbUrl} alt="" /> : null}
+        </div>
       )}
     </aside>
   );
