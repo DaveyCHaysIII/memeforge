@@ -1,4 +1,4 @@
-# QA: Drag-and-drop from the desktop, including Linux  (PR #<number>)
+# QA: Drag-and-drop: from the desktop (including Linux) and inside the app  (PR #<number>)
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have two photos in a folder.
 
@@ -8,6 +8,9 @@ Tested on: <Windows version, machine, GPU>
 - [ ] Drag a second photo from Explorer onto the canvas → it's placed as a new layer where you let go
 - [ ] Drag a photo from Explorer onto the Files panel → it's added to the Files panel
 - [ ] In a web browser, drag a link or an image from a page onto MemeForge and let go → nothing happens; MemeForge stays as it was (before, this could replace the whole app with the page)
+- [ ] Drag an entry from the Files panel onto the canvas → a small thumbnail follows the pointer, outlined when over the canvas; let go → the image is placed as a layer where you let go
+- [ ] Start that drag again and press **Esc** before letting go → the thumbnail disappears and nothing is added
+- [ ] With two or more layers, drag a layer row up or down in the Layers panel → the row under the pointer is highlighted; let go → the layer moves there. Clicking the eye button or double-clicking a name to rename still works
 
 ## Linux (optional)
 
