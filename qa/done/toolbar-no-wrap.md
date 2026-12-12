@@ -2,7 +2,7 @@
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have any photo ready and open it.
 
-Tested on: dev-de065ae (machine not recorded)
+Tested on: Windows 10 Home, dev-de065ae
 
 - [x] Launch MemeForge at its default size (or maximize it) and press **S** → the tool bar shows the tool names next to their icons, and "Crop to cut-out" and "Remove cut-out" each sit on one line
 - [x] Make the window just under its default width (below 1260 px; for example, half of a 2560 px screen), with Scissors still active → the tool buttons become icons only, and every Scissors option ("Feather", "Invert", "Crop to cut-out", "Remove cut-out") is fully visible on one line, nothing cut off at the top or right
