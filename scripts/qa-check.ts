@@ -60,15 +60,26 @@ function complete(): never {
   report("QA complete", checkQaComplete(files));
 }
 
-/** Checklists added or changed since `since` (all of them with no ref), as Markdown on stdout. */
+/**
+ * The checklists this release ships, as Markdown on stdout: those whose file name was under
+ * neither qa/done nor qa/pending at `since` (the previous release), so a checklist moved
+ * from pending to done, or edited, after it shipped is not listed again. With no ref,
+ * every checklist.
+ */
 function releaseNotes(): void {
   const since = arg("--since");
-  const paths = since
-    ? git("diff", "--name-only", "--no-renames", "--diff-filter=AM", `${since}...HEAD`, "--", "qa/done", "qa/pending")
-    : git("ls-files", "qa/done", "qa/pending");
-  const files = paths
+  const name = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+  const shipped = new Set(
+    since
+      ? git("ls-tree", "-r", "--name-only", since, "--", "qa/done", "qa/pending")
+          .split("\n")
+          .filter(Boolean)
+          .map(name)
+      : [],
+  );
+  const files = git("ls-files", "qa/done", "qa/pending")
     .split("\n")
-    .filter((p) => p.endsWith(".md") && existsSync(p))
+    .filter((p) => p.endsWith(".md") && existsSync(p) && !shipped.has(name(p)))
     .map((path) => ({ path, content: readFileSync(path, "utf8") }));
   process.stdout.write(qaReport(files));
 }

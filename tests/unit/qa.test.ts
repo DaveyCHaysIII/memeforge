@@ -122,3 +122,16 @@ describe("qaReport", () => {
     expect(qaReport([])).toContain("No QA checklists in this release.");
   });
 });
+
+describe("review fixes", () => {
+  it("recognises optional sections at any heading level below the title", () => {
+    const f = parseQaFile("a", "# QA: F\n- [x] a\n### Linux (optional)\n- [ ] b\n");
+    expect(f.tasks.map((t) => t.optional)).toEqual([false, true]);
+  });
+
+  it("still says Linux: not tested when the Linux section has no tasks", () => {
+    expect(qaReport([file("qa/done/a.md", "# QA: A\n- [x] a\n## Linux (optional)\nTested on:\n")])).toContain(
+      "Linux: not tested",
+    );
+  });
+});

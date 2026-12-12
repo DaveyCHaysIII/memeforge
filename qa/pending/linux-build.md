@@ -1,6 +1,6 @@
 # QA: Linux builds and optional Linux QA  (PR #20)
 
-Build: the first `dev-<sha>` pre-release published after this PR merges.
+Build: install the latest `dev-<sha>` pre-release from GitHub Releases.
 
 Tested on: <Windows version, machine, GPU>
 

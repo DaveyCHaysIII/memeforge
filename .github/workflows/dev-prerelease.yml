@@ -70,8 +70,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="dev-${GITHUB_SHA::7}"
-          ls -l bundles
-          gh release create "$tag" bundles/* \
+          # The artifacts keep their bundle/<kind>/ folders; upload the files inside them.
+          mapfile -t files < <(find bundles -type f)
+          printf '%s\n' "${files[@]}"
+          gh release create "$tag" "${files[@]}" \
             --repo "${{ github.repository }}" \
             --prerelease --target "$GITHUB_SHA" --title "Dev build $tag" \
             --notes "Install this build and work through the checklists in qa/pending/ on the dev branch.

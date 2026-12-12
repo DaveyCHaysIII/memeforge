@@ -39,7 +39,7 @@ export interface QaFile {
 
 const TASK_RE = /^\s*[-*]\s+\[( |x|X)\]\s+(.*\S)\s*$/;
 const TITLE_RE = /^#\s+QA:\s*(.+?)\s*$/;
-const HEADING_RE = /^##\s+(.+?)\s*$/;
+const HEADING_RE = /^#{2,6}\s+(.+?)\s*$/;
 const OPTIONAL_RE = /\s*\(optional\)\s*/i;
 const TESTED_ON_RE = /^\s*(?:\*\*)?Tested on:(?:\*\*)?\s*(.*?)\s*$/i;
 const WAIVED_RE = /\(waived\b/i;
@@ -144,7 +144,7 @@ export function checkQaComplete(pending: { path: string; content: string }[]): G
       messages.push(`  ${s.name} (optional, does not block): ${sectionStatus(s)}`);
     }
   }
-  if (ok) messages.unshift(`QA complete: ${files.length} pending file(s), no unchecked tasks.`);
+  if (ok) messages.unshift(`QA complete: ${files.length} pending file(s), no unchecked required tasks.`);
   return { ok, messages };
 }
 
@@ -189,7 +189,7 @@ export function qaReport(files: { path: string; content: string }[]): string {
       parts.push(`Windows: ${sectionStatus(merged)}`);
     }
     for (const s of f.sections.filter((x) => x.optional && x.tasks.length > 0)) parts.push(`${s.name}: ${sectionStatus(s)}`);
-    if (!f.sections.some((s) => s.optional && /linux/i.test(s.name ?? ""))) parts.push("Linux: not tested");
+    if (!f.sections.some((s) => s.optional && s.tasks.length > 0 && /linux/i.test(s.name ?? ""))) parts.push("Linux: not tested");
     lines.push(`- **${f.title ?? f.path}**: ${parts.join(". ")}.`);
   }
   return lines.join("\n") + "\n";

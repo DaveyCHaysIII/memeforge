@@ -72,15 +72,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="v$(node -p "require('./package.json').version")"
-          if gh api "repos/${{ github.repository }}/releases/tags/$version" >/dev/null 2>&1; then
+          # Same rule as the version-is-new gate: only a 404 means "not released yet".
+          if out="$(gh api "repos/${{ github.repository }}/releases/tags/$version" 2>&1)"; then
             echo "::error::Release $version already exists. Bump the version in package.json in the release PR."
+            exit 1
+          elif ! grep -q "HTTP 404" <<<"$out"; then
+            echo "::error::Couldn't check for an existing $version release: $out"
             exit 1
           fi
           # QA summary of the checklists added or changed since the previous release.
           prev="$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)"
           npx tsx scripts/qa-check.ts report ${prev:+--since "$prev"} > qa-notes.md
           cat qa-notes.md
-          ls -l bundles
-          gh release create "$version" bundles/* \
+          # The artifacts keep their bundle/<kind>/ folders; upload the files inside them.
+          mapfile -t files < <(find bundles -type f)
+          printf '%s\n' "${files[@]}"
+          gh release create "$version" "${files[@]}" \
             --target "$GITHUB_SHA" --title "MemeForge $version" \
             --notes-file qa-notes.md --generate-notes
