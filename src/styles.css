@@ -265,6 +265,8 @@ kbd { padding: 1px 5px; border: 1px solid var(--muted); border-radius: 3px; font
   overflow: hidden;
 }
 
+/* Messages give way first, so the version label at the right end stays readable. */
+.status .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .status .version { margin-left: auto; flex: none; }
 
 .zoom { display: inline-flex; align-items: center; gap: 6px; }

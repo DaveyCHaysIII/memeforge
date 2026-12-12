@@ -34,7 +34,9 @@ export function StatusBar({ editor }: { editor: Editor }) {
         </>
       )}
       {extra.map((t) => (
-        <span key={t}>{t}</span>
+        <span key={t} class="msg" title={t}>
+          {t}
+        </span>
       ))}
       <span class="version" data-testid="app-version" title={appTitle()}>
         {versionLabel()}
