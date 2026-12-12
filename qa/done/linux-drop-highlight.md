@@ -2,10 +2,10 @@
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a photo in a folder.
 
-Tested on: <Windows version, machine, GPU>
+Tested on: Windows 10 Home, dev-cd93173
 
-- [ ] Drag a photo from Explorer over the Files panel and hold it there → the panel shows a dashed blue outline, as before; let go → the outline goes away and the photo is in the Files panel
-- [ ] Drag a photo over the Files panel, then away to the tool bar without letting go → the outline goes away
+- [x] Drag a photo from Explorer over the Files panel and hold it there → the panel shows a dashed blue outline, as before; let go → the outline goes away and the photo is in the Files panel
+- [x] Drag a photo over the Files panel, then away to the tool bar without letting go → the outline goes away
 
 ## Linux (optional)
 
