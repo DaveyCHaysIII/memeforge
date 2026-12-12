@@ -276,6 +276,19 @@ test.describe("move tool", () => {
     expect(layers).toEqual(["bg", "sticker", "sticker"]);
     expect(await hooks(page).selectedName()).toBe("sticker");
   });
+
+  test("Escape cancels dragging a file from the Files panel", async ({ page }) => {
+    const item = (await page.getByTestId("file-item").nth(1).boundingBox())!;
+    const canvas = (await page.getByTestId("canvas").boundingBox())!;
+    await page.mouse.move(item.x + 20, item.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2, { steps: 5 });
+    await expect(page.getByTestId("file-drag-ghost")).toHaveClass(/over-canvas/);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("file-drag-ghost")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "2");
+  });
 });
 
 test.describe("layers panel", () => {

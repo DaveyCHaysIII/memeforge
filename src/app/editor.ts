@@ -26,7 +26,7 @@ import {
 } from "../model/document";
 import { pickImageFiles } from "../platform/files";
 import { Compositor, type CompositeOptions } from "../render/compositor";
-import { centered, clampZoom, fitView, zoomAt, type ViewState } from "../render/view";
+import { centered, clampZoom, fitView, screenToDoc, zoomAt, type ViewState } from "../render/view";
 import { ScreenRenderer } from "../render/viewport";
 import { ScissorsTool } from "../tools/scissors-tool";
 import { flip, translate } from "../tools/transform-math";
@@ -298,6 +298,16 @@ export class Editor {
   placeFile(fileId: string, at?: { x: number; y: number }): void {
     const file = this.files.get(fileId);
     if (file) this.placeFiles([file], at);
+  }
+
+  /**
+   * Places a file where it was dropped, given in client (window) coordinates. Onto an empty
+   * canvas it becomes the canvas, as with a double-click.
+   */
+  placeFileAt(fileId: string, clientX: number, clientY: number): void {
+    const r = this.canvas.getBoundingClientRect();
+    const [x, y] = screenToDoc(this._view, clientX - r.left, clientY - r.top);
+    this.placeFile(fileId, isEmpty(this.doc) ? undefined : { x, y });
   }
 
   private placeFiles(files: readonly FileEntry[], at?: { x: number; y: number }): void {

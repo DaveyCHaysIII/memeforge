@@ -7,8 +7,6 @@ import { panBy, screenToDoc, wheelFactor } from "../render/view";
 import { MoveTool, type HandleId } from "../tools/move-tool";
 import type { Editor } from "./editor";
 
-/** MIME type used when dragging an entry from the Files panel. */
-export const FILE_DRAG_TYPE = "application/x-memeforge-file";
 
 export interface CanvasInput {
   readonly moveTool: MoveTool;
@@ -162,12 +160,10 @@ export function attachCanvasInput(
     setCursor();
   };
 
-  // Files: from Explorer (placed at the drop point) or from the Files panel.
+  // Files from Explorer, placed at the drop point. (Files panel entries are dragged with
+  // pointer events instead, see src/ui/FilesPanel.tsx.)
   let depth = 0;
-  const accepts = (e: DragEvent) => {
-    const types = Array.from(e.dataTransfer?.types ?? []);
-    return types.includes("Files") || types.includes(FILE_DRAG_TYPE);
-  };
+  const accepts = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
   const onDragEnter = (e: DragEvent) => {
     if (!accepts(e)) return;
     e.preventDefault();
@@ -195,10 +191,7 @@ export function attachCanvasInput(
     e.stopPropagation();
     depth = 0;
     onDragFiles(false);
-    const at = dropPoint(e);
-    const fileId = e.dataTransfer?.getData(FILE_DRAG_TYPE);
-    if (fileId) editor.placeFile(fileId, at);
-    else void editor.import(Array.from(e.dataTransfer?.files ?? []), { at });
+    void editor.import(Array.from(e.dataTransfer?.files ?? []), { at: dropPoint(e) });
   };
 
   // Every drop that reaches the window is handled here, whatever it carries, so the webview
