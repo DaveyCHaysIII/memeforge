@@ -1,5 +1,6 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import type { Editor } from "../app/editor";
+import { onNativeFileHover } from "../platform/drop";
 import { Icon } from "./icons";
 import { hitTest, trackPointerDrag } from "./pointer-drag";
 
@@ -17,6 +18,16 @@ export function FilesPanel({ editor }: { editor: Editor }) {
   const files = editor.files.list;
   const overCanvas = (x: number, y: number) => hitTest(x, y, '[data-testid="viewport"]') !== null;
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+  // Linux: desktop drags arrive natively, not as drag events (src/platform/drop.ts). The drop
+  // itself is imported by canvas-input; here we only show the highlight.
+  useEffect(
+    () =>
+      onNativeFileHover({
+        over: (x, y) => setDropping(hitTest(x, y, '[data-testid="files-panel"]') !== null),
+        leave: () => setDropping(false),
+      }),
+    [],
+  );
 
   return (
     <aside
