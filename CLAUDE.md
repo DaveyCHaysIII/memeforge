@@ -56,6 +56,9 @@ Before opening a PR, all of these must pass: lint, typecheck, test, e2e, clippy.
   says they have ticked it.** QA is a person checking a real build; automated tests are not QA.
 - Run `/code-review` on your PR and fix what it finds before asking for merge.
 - One milestone per PR. Link the milestone issue in the PR description.
+- **After every second milestone merges, write a code tour for the owner** (`docs/tours/` plus
+  a `qa/pending/code-review-*.md` checklist) before the next release. See docs/WORKFLOW.md,
+  "Owner code review".
 
 ## Style
 

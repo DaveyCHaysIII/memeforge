@@ -135,3 +135,17 @@ describe("review fixes", () => {
     );
   });
 });
+
+describe("owner code review checklists", () => {
+  it("are reported as areas read, with no platform status", () => {
+    const review = "# QA: Owner code review, M3b and M4\n- [x] model\n- [x] tools\n- [ ] render\n";
+    const report = qaReport([file("qa/pending/code-review-m3b-m4.md", review)]);
+    expect(report).toContain("- **Owner code review, M3b and M4**: Owner code review: 2/3 areas read.");
+    expect(report).not.toContain("Linux:");
+  });
+
+  it("block gate 2 until every area is read", () => {
+    const review = "# QA: Owner code review, M3b and M4\n- [x] model\n- [ ] render\n";
+    expect(checkQaComplete([file("qa/pending/code-review-m3b-m4.md", review)]).ok).toBe(false);
+  });
+});

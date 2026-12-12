@@ -177,6 +177,11 @@ export function qaReport(files: { path: string; content: string }[]): string {
     "",
   );
   for (const f of parsed) {
+    if (isCodeReview(f)) {
+      const done = f.tasks.filter((t) => t.done).length;
+      lines.push(`- **${f.title ?? f.path}**: Owner code review: ${done}/${f.tasks.length} areas read.`);
+      continue;
+    }
     const parts: string[] = [];
     const required = f.sections.filter((s) => !s.optional && s.tasks.length > 0);
     if (required.length > 0) {
@@ -193,6 +198,11 @@ export function qaReport(files: { path: string; content: string }[]): string {
     lines.push(`- **${f.title ?? f.path}**: ${parts.join(". ")}.`);
   }
   return lines.join("\n") + "\n";
+}
+
+/** An owner code review checklist ("# QA: Owner code review, ..."): reported as areas read, not per platform. */
+export function isCodeReview(f: QaFile): boolean {
+  return /^Owner code review\b/i.test(f.title ?? "");
 }
 
 /**

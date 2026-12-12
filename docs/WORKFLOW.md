@@ -87,6 +87,29 @@ unchecked `- [ ]` task. PRs that change nothing a person could test (docs, CI) c
 **Agents never tick QA boxes.** The `qa-attached` check prints any boxes a PR ticks, so a
 reviewer can confirm a person did it.
 
+## Owner code review (every second milestone)
+
+The owner reads the code, not only the running app, so that the person responsible for the
+project understands it. Agents write most of it, and that's the reason to keep reading it.
+
+- **When:** after every second milestone PR (an `M#` milestone from `docs/SPEC.md`; M3b
+  counts as one) merges into `dev`, and before the next release PR. The first review covered
+  M0–M3 with [`CODE-MAP.md`](CODE-MAP.md). The next is due after M3b and M4, then after M5
+  and M6, then after M7.
+- **What the agent adds**, in a small PR to `dev`:
+  - `docs/tours/<milestones>.md`, a code tour. It lists the files and functions that changed,
+    in reading order, with what each does, why it was built that way, and where the agent
+    is least sure. It covers the files with major changes, not everything.
+  - `qa/pending/code-review-<milestones>.md`, a checklist titled `# QA: Owner code review,
+    <milestones>`, with one unticked box per area of the tour.
+  - Updates to `CODE-MAP.md` if a folder's role changed.
+- **What the owner does:** reads the tour alongside the code, asks questions on the PR or
+  in the session, and ticks each box once that area is read. Questions are the point: code
+  that is hard to explain is often a candidate for simplifying.
+- **Enforcement:** the checklist sits in `qa/pending/`, so the `qa-complete` gate blocks the
+  release until it's fully ticked. The release notes report it as "Owner code review: n/n
+  areas read", with no Windows or Linux status. As with QA, agents never tick these boxes.
+
 ## Branch protection (GitHub settings)
 
 `scripts/setup-branch-protection.sh` applies these with `gh` (needs admin rights on the repo):
