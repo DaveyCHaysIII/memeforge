@@ -97,6 +97,8 @@ button, input, select { font: inherit; color: inherit; }
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  /* overflow also clips vertically: leave room for the controls' focus rings. */
+  padding-block: 3px;
 }
 
 .tool-options > * { flex: none; }
@@ -295,8 +297,9 @@ kbd { padding: 1px 5px; border: 1px solid var(--muted); border-radius: 3px; font
 
 /* Narrow windows: tool buttons go icon-only (their tooltips keep the name and key), then
    the wordmark hides and the Feather slider shortens, so the Scissors options fit down to
-   the 800 px minimum window width. */
-@media (max-width: 1280px) {
+   the 800 px minimum window width. With labels, the Scissors tool bar needs about 1250 px;
+   the default window is 1280 px (src-tauri/tauri.conf.json), so labels show there. */
+@media (max-width: 1259px) {
   .tool-label { display: none; }
   .tool { padding: 0 8px; }
 }
