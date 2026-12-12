@@ -1,0 +1,64 @@
+# CLAUDE.md
+
+MemeForge is a quick, snappy Windows image editor for making memes: import or paste images,
+cut them out, adjust colors, add meme text, composite, export or copy. It is **not** a full
+image editor. The full spec is `docs/SPEC.md`; read it before starting a milestone.
+
+Stack: **Tauri 2** (Rust, kept thin) + **TypeScript** + **WebGL2**, built with Vite.
+
+## Commands
+
+```bash
+npm ci                 # install
+npm run dev            # browser dev server on :1420 (no Tauri needed)
+npm run tauri dev      # the real desktop window
+npm run lint           # eslint
+npm run typecheck      # tsc --noEmit
+npm test               # vitest unit tests (tests/unit)
+npm run e2e -- --trace off   # Playwright against the browser build (tests/e2e)
+npm run qa:check -- complete # run QA gate 2 locally
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+Before opening a PR, all of these must pass: lint, typecheck, test, e2e, clippy.
+
+## Architecture rules (see docs/ARCHITECTURE.md)
+
+- `src/model/` is **pure data**: no DOM, no WebGL, no Tauri. ESLint enforces this.
+- `src/commands/` holds every document change as a command with do/undo. Nothing mutates
+  the document except a command.
+- `src/render/` draws the model. The viewport and export share **one** render path.
+- `src/tools/` are small state machines: pointer events in, commands out. Tools never draw
+  pixels into the document directly.
+- `src/ui/` is Preact (see docs/adr/0004). It reads Editor state and calls Editor methods; it never touches pixels.
+- `src/platform/` is the only place that may import `@tauri-apps/*`. It has a browser
+  implementation so Playwright can test everything without Tauri.
+- Rust (`src-tauri/`) only does OS work: dialogs, files, clipboard. No image processing.
+
+## Testing rules
+
+- Pixel math gets a CPU reference implementation in TS with unit tests; GPU output is
+  compared against it.
+- Every visible feature gets a Playwright test. For rendering, use golden images
+  (`toHaveScreenshot`) of fixture documents, not of the whole UI.
+- Add `data-testid` attributes for anything a test needs to find.
+
+## Branches, PRs and QA (see docs/WORKFLOW.md)
+
+- `main` is production, `dev` is integration. **Work only on `feat/<name>` branches.**
+- Open PRs **to `dev` only. Never to `main`.** Release PRs (dev → main) are opened only
+  when the owner asks.
+- **Every feature PR must add `qa/pending/<feature>.md`** with manual test steps for a person
+  on Windows, each with its expected result (copy `qa/TEMPLATE.md`). CI blocks the PR
+  otherwise. Docs- or CI-only PRs use the `no-qa` label instead.
+- **Never tick a QA box (`- [x]`), and never move a QA file to `qa/done/` unless the owner
+  says they have ticked it.** QA is a person checking a real build; automated tests are not QA.
+- Run `/code-review` on your PR and fix what it finds before asking for merge.
+- One milestone per PR. Link the milestone issue in the PR description.
+
+## Style
+
+- TypeScript strict mode, no `any` without a comment explaining why.
+- Small modules, named exports, no default exports.
+- Keep the UI snappy: no work on the main thread that can't finish in a frame (16 ms) on a
+  4K canvas; move heavy pixel work to the GPU or a worker.

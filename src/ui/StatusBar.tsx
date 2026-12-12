@@ -1,0 +1,45 @@
+import type { Editor } from "../app/editor";
+import { isEmpty } from "../model/document";
+
+export function StatusBar({ editor }: { editor: Editor }) {
+  const doc = editor.doc;
+  const empty = isEmpty(doc);
+  const extra = [
+    editor.history.undoLabel && `Ctrl+Z: undo ${editor.history.undoLabel.toLowerCase()}`,
+    editor.message,
+    editor.statusError,
+  ].filter(Boolean);
+  return (
+    <footer class="status" data-testid="status" data-layers={doc.layers.length} data-gl="ok">
+      {empty ? (
+        <span>No image</span>
+      ) : (
+        <>
+          <span data-testid="doc-size">
+            {doc.width} × {doc.height}
+          </span>
+          <span class="zoom">
+            <span data-testid="zoom-value">{formatZoom(editor.view.zoom)}</span>
+            <button class="link" data-testid="zoom-fit" title="Fit to window (Ctrl+0)" onClick={() => editor.fitToWindow()}>
+              Fit
+            </button>
+            <button class="link" data-testid="zoom-100" title="Actual size (Ctrl+1)" onClick={() => editor.actualSize()}>
+              100%
+            </button>
+          </span>
+          <span>
+            {doc.layers.length} layer{doc.layers.length === 1 ? "" : "s"}
+          </span>
+        </>
+      )}
+      {extra.map((t) => (
+        <span key={t}>{t}</span>
+      ))}
+    </footer>
+  );
+}
+
+export function formatZoom(z: number): string {
+  const pct = z * 100;
+  return `${pct < 10 ? pct.toFixed(1) : Math.round(pct)}%`;
+}

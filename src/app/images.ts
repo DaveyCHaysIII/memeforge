@@ -1,0 +1,86 @@
+/**
+ * Pixel storage for image layers, keyed by ImageId. Lives outside the document so the
+ * document stays small and cheap to copy (see docs/adr/0002).
+ */
+import type { ImageId } from "../model/document";
+import type { LayerSource } from "../render/compositor";
+
+let counter = 0;
+
+export function newId(prefix: string): string {
+  counter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${counter.toString(36)}`;
+}
+
+export class ImageStore {
+  private readonly sources = new Map<ImageId, LayerSource>();
+
+  add(source: LayerSource): ImageId {
+    const id = newId("img");
+    this.sources.set(id, source);
+    return id;
+  }
+
+  get(id: ImageId): LayerSource | undefined {
+    return this.sources.get(id);
+  }
+
+  /** Frees the pixels. Closing a bitmap releases its memory right away. */
+  release(id: ImageId): void {
+    const src = this.sources.get(id);
+    if (src && typeof ImageBitmap !== "undefined" && src instanceof ImageBitmap) src.close();
+    this.sources.delete(id);
+  }
+
+  get size(): number {
+    return this.sources.size;
+  }
+}
+
+/** Longest side we accept; larger images are scaled down on import. */
+export const MAX_IMPORT_SIDE = 8192;
+
+/**
+ * Decodes an image file into a premultiplied ImageBitmap, honouring EXIF orientation
+ * and scaling it down if either side exceeds `maxSide`.
+ */
+export async function decodeImage(blob: Blob, maxSide: number): Promise<ImageBitmap> {
+  const options: ImageBitmapOptions = {
+    premultiplyAlpha: "premultiply",
+    imageOrientation: "from-image",
+    colorSpaceConversion: "default",
+  };
+  const bitmap = await createImageBitmap(blob, options);
+  const longest = Math.max(bitmap.width, bitmap.height);
+  if (longest <= maxSide) return bitmap;
+
+  // Scale the decoded bitmap rather than decoding the file a second time.
+  const k = maxSide / longest;
+  try {
+    return await createImageBitmap(bitmap, {
+      premultiplyAlpha: "premultiply",
+      resizeWidth: Math.max(1, Math.round(bitmap.width * k)),
+      resizeHeight: Math.max(1, Math.round(bitmap.height * k)),
+      resizeQuality: "high",
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** Copies the `rect` part of an image (whole pixels). Bitmaps stay premultiplied. */
+export async function cropSource(
+  source: LayerSource,
+  rect: { x: number; y: number; width: number; height: number },
+): Promise<LayerSource> {
+  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+    return createImageBitmap(source, rect.x, rect.y, rect.width, rect.height, { premultiplyAlpha: "premultiply" });
+  }
+  const img = source as Exclude<LayerSource, ImageBitmap>;
+  const data = new Uint8Array(rect.width * rect.height * 4);
+  for (let y = 0; y < rect.height; y++) {
+    const from = ((rect.y + y) * img.width + rect.x) * 4;
+    data.set(img.data.subarray(from, from + rect.width * 4), y * rect.width * 4);
+  }
+  return { width: rect.width, height: rect.height, data };
+}

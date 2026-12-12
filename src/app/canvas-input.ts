@@ -1,0 +1,253 @@
+/**
+ * Pointer, wheel and drop handling for the canvas area: zoom toward the cursor, pan with
+ * Space-drag or middle-drag, route other drags to the active tool, and accept files.
+ */
+import { panBy, screenToDoc, wheelFactor } from "../render/view";
+import { MoveTool, type HandleId } from "../tools/move-tool";
+import type { Editor } from "./editor";
+
+/** MIME type used when dragging an entry from the Files panel. */
+export const FILE_DRAG_TYPE = "application/x-memeforge-file";
+
+export interface CanvasInput {
+  readonly moveTool: MoveTool;
+  dispose(): void;
+}
+
+const NON_TEXT_INPUTS = new Set(["range", "checkbox", "radio", "button", "color", "file", "submit", "reset"]);
+
+/** True while the user is typing text, when every shortcut must stay out of the way. */
+export function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
+  return el.tagName === "INPUT" && !NON_TEXT_INPUTS.has((el as HTMLInputElement).type);
+}
+
+/**
+ * True when the focused control uses this plain key itself: arrows and letters on a slider
+ * or dropdown, Space and Enter on a button. Ctrl shortcuts such as undo still work there.
+ */
+export function usesPlainKey(target: EventTarget | null, key: string): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.tagName === "BUTTON") return key === " " || key === "Enter";
+  return el.tagName === "INPUT" || el.tagName === "SELECT";
+}
+
+export function attachCanvasInput(
+  editor: Editor,
+  area: HTMLElement,
+  onDragFiles: (active: boolean) => void,
+): CanvasInput {
+  const moveTool = new MoveTool(editor);
+  let spaceHeld = false;
+  let pan: { pointerId: number; x: number; y: number } | null = null;
+  let toolPointer: number | null = null;
+
+  const local = (e: { clientX: number; clientY: number }): [number, number] => {
+    const r = editor.canvas.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const docPoint = (e: { clientX: number; clientY: number }) => screenToDoc(editor.view, ...local(e));
+  const setCursor = () => {
+    area.classList.toggle("pan-ready", spaceHeld && !pan);
+    area.classList.toggle("panning", !!pan);
+  };
+
+  const onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    if (editor.doc.width === 0) return;
+    const [x, y] = local(e);
+    editor.zoomBy(wheelFactor(e.deltaY, e.deltaMode), x, y);
+  };
+
+  const onPointerDown = (e: PointerEvent) => {
+    if (pan || toolPointer !== null) return;
+    if (e.button === 1 || (e.button === 0 && spaceHeld)) {
+      e.preventDefault();
+      pan = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      area.setPointerCapture(e.pointerId);
+      setCursor();
+      return;
+    }
+    if (e.button !== 0) return;
+    if (editor.tool === "scissors") {
+      toolPointer = e.pointerId;
+      area.setPointerCapture(e.pointerId);
+      editor.scissors.pointerDown(local(e), { shift: e.shiftKey, alt: e.altKey });
+      return;
+    }
+    if (editor.tool !== "move") return;
+    const handle = (e.target as Element).closest<HTMLElement | SVGElement>("[data-handle]")?.dataset.handle as
+      | HandleId
+      | undefined;
+    toolPointer = e.pointerId;
+    area.setPointerCapture(e.pointerId);
+    moveTool.pointerDown(docPoint(e), handle ?? null);
+  };
+
+  const onPointerMove = (e: PointerEvent) => {
+    if (pan && e.pointerId === pan.pointerId) {
+      editor.setView(panBy(editor.view, e.clientX - pan.x, e.clientY - pan.y));
+      pan.x = e.clientX;
+      pan.y = e.clientY;
+    } else if (editor.tool === "scissors") {
+      // Hover too, for the rubber-band line to the cursor.
+      if (toolPointer === null || e.pointerId === toolPointer) editor.scissors.pointerMove(local(e));
+    } else if (e.pointerId === toolPointer) {
+      moveTool.pointerMove(docPoint(e), e.shiftKey);
+    }
+  };
+  const onPointerLeave = () => {
+    if (editor.tool === "scissors" && toolPointer === null) editor.scissors.pointerMove(null);
+  };
+
+  const onPointerUp = (e: PointerEvent) => {
+    if (pan && e.pointerId === pan.pointerId) {
+      pan = null;
+      setCursor();
+    } else if (e.pointerId === toolPointer) {
+      toolPointer = null;
+      if (editor.tool === "scissors") editor.scissors.pointerUp();
+      else moveTool.pointerUp();
+    }
+  };
+
+  // Capture can be lost without a pointerup (alt-tab, a system dialog). End the gesture.
+  const onLostCapture = (e: PointerEvent) => {
+    if (pan && e.pointerId === pan.pointerId) {
+      pan = null;
+      setCursor();
+    } else if (e.pointerId === toolPointer) {
+      toolPointer = null;
+      // A freehand stroke keeps what was drawn; a point drag is dropped.
+      if (editor.tool === "scissors") editor.scissors.lostPointer();
+      else moveTool.cancel();
+    }
+  };
+
+  // The button last focused by a mouse click. It keeps focus, but Space should still pan.
+  let clickedButton: EventTarget | null = null;
+  const onWindowPointerDown = (e: PointerEvent) => {
+    clickedButton = e.target instanceof Element ? e.target.closest("button") : null;
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Tab") clickedButton = null;
+    if (isTyping(e.target)) return;
+    if (e.code === "Space") {
+      // A dropdown, or a button reached with the keyboard, uses Space itself. A button that
+      // was just clicked with the mouse still has focus but should not block panning.
+      if (usesPlainKey(e.target, " ") && e.target !== clickedButton) return;
+      e.preventDefault();
+      if (!spaceHeld) {
+        spaceHeld = true;
+        setCursor();
+      }
+    } else if (e.key === "Escape" && moveTool.dragging) {
+      toolPointer = null;
+      moveTool.cancel();
+    }
+  };
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (e.code === "Space") {
+      spaceHeld = false;
+      setCursor();
+    }
+  };
+  const onBlur = () => {
+    spaceHeld = false;
+    setCursor();
+  };
+
+  // Files: from Explorer (placed at the drop point) or from the Files panel.
+  let depth = 0;
+  const accepts = (e: DragEvent) => {
+    const types = Array.from(e.dataTransfer?.types ?? []);
+    return types.includes("Files") || types.includes(FILE_DRAG_TYPE);
+  };
+  const onDragEnter = (e: DragEvent) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    depth += 1;
+    onDragFiles(true);
+  };
+  const onDragOver = (e: DragEvent) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  };
+  const onDragLeave = (e: DragEvent) => {
+    if (!accepts(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) onDragFiles(false);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!accepts(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    depth = 0;
+    onDragFiles(false);
+    const [x, y] = docPoint(e);
+    // Into an empty canvas the first file becomes the canvas and the rest are centred on it.
+    const at = editor.doc.width > 0 ? { x, y } : undefined;
+    const fileId = e.dataTransfer?.getData(FILE_DRAG_TYPE);
+    if (fileId) editor.placeFile(fileId, at);
+    else void editor.import(Array.from(e.dataTransfer?.files ?? []), { at });
+  };
+
+  const onWindowDragOver = (e: DragEvent) => {
+    if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) e.preventDefault();
+  };
+  const onWindowDrop = (e: DragEvent) => {
+    if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+    e.preventDefault();
+    void editor.import(Array.from(e.dataTransfer?.files ?? []));
+  };
+
+  area.addEventListener("wheel", onWheel, { passive: false });
+  area.addEventListener("pointerdown", onPointerDown);
+  area.addEventListener("pointermove", onPointerMove);
+  area.addEventListener("pointerup", onPointerUp);
+  area.addEventListener("pointercancel", onPointerUp);
+  area.addEventListener("lostpointercapture", onLostCapture);
+  area.addEventListener("pointerleave", onPointerLeave);
+  area.addEventListener("dragenter", onDragEnter);
+  area.addEventListener("dragover", onDragOver);
+  area.addEventListener("dragleave", onDragLeave);
+  area.addEventListener("drop", onDrop);
+  // Stop the middle button's auto-scroll.
+  area.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onBlur);
+  // Files dropped anywhere else (tool bar, Layers panel) go to the Files panel. Without this
+  // the webview would open the file itself and replace the app.
+  window.addEventListener("pointerdown", onWindowPointerDown, true);
+  window.addEventListener("dragover", onWindowDragOver);
+  window.addEventListener("drop", onWindowDrop);
+
+  return {
+    moveTool,
+    dispose() {
+      area.removeEventListener("wheel", onWheel);
+      area.removeEventListener("pointerdown", onPointerDown);
+      area.removeEventListener("pointermove", onPointerMove);
+      area.removeEventListener("pointerup", onPointerUp);
+      area.removeEventListener("pointercancel", onPointerUp);
+      area.removeEventListener("lostpointercapture", onLostCapture);
+      area.removeEventListener("pointerleave", onPointerLeave);
+      area.removeEventListener("dragenter", onDragEnter);
+      area.removeEventListener("dragover", onDragOver);
+      area.removeEventListener("dragleave", onDragLeave);
+      area.removeEventListener("drop", onDrop);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("pointerdown", onWindowPointerDown, true);
+      window.removeEventListener("dragover", onWindowDragOver);
+      window.removeEventListener("drop", onWindowDrop);
+    },
+  };
+}

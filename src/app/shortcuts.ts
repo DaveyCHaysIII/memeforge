@@ -1,0 +1,108 @@
+/** Keyboard shortcuts. Ignored while typing in a text field. */
+import { isTyping, usesPlainKey } from "./canvas-input";
+import { TOOLS, type Editor } from "./editor";
+
+export interface Shortcut {
+  keys: string;
+  action: string;
+}
+
+/** Shown in tooltips and, later, the shortcut sheet. */
+export const SHORTCUTS: readonly Shortcut[] = [
+  { keys: "Ctrl+O", action: "Open images" },
+  { keys: "Ctrl+Z", action: "Undo" },
+  { keys: "Ctrl+Y / Ctrl+Shift+Z", action: "Redo" },
+  { keys: "Ctrl+0", action: "Fit to window" },
+  { keys: "Ctrl+1", action: "Actual size (100%)" },
+  { keys: "Ctrl+= / Ctrl+-", action: "Zoom in / out" },
+  { keys: "Mouse wheel", action: "Zoom toward the cursor" },
+  { keys: "Space+drag / middle-drag", action: "Pan" },
+  { keys: "Ctrl+J", action: "Duplicate layer" },
+  { keys: "Delete", action: "Delete layer" },
+  { keys: "Ctrl+] / Ctrl+[", action: "Move layer up / down" },
+  { keys: "Arrows (Shift: 10 px)", action: "Nudge layer" },
+  { keys: "Tab", action: "Show / hide panels" },
+];
+
+export function attachShortcuts(editor: Editor, isDragging: () => boolean): () => void {
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (isTyping(e.target)) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    const handled = () => e.preventDefault();
+
+    if (ctrl && !e.altKey) {
+      if (key === "o") {
+        handled();
+        if (!e.repeat) void editor.openFiles();
+      } else if (key === "z" && !e.shiftKey) {
+        handled();
+        if (!isDragging()) editor.undo();
+      } else if (key === "y" || (key === "z" && e.shiftKey)) {
+        handled();
+        if (!isDragging()) editor.redo();
+      } else if (key === "0") {
+        handled();
+        editor.fitToWindow();
+      } else if (key === "1") {
+        handled();
+        editor.actualSize();
+      } else if (key === "=" || key === "+") {
+        handled();
+        editor.zoomBy(1.25);
+      } else if (key === "-") {
+        handled();
+        editor.zoomBy(0.8);
+      } else if (key === "j") {
+        handled();
+        editor.duplicateLayer();
+      } else if (key === "]") {
+        handled();
+        editor.raiseSelected(1);
+      } else if (key === "[") {
+        handled();
+        editor.raiseSelected(-1);
+      }
+      return;
+    }
+    if (e.altKey) return;
+    // With a control focused, Tab moves focus as usual (keyboard navigation); it toggles
+    // the panels only when nothing is focused. Other plain keys belong to the control.
+    if (e.key === "Tab" && isControl(e.target)) return;
+    if (e.key !== "Tab" && usesPlainKey(e.target, e.key)) return;
+
+    // The Scissors tool uses Enter, Backspace and Escape while a shape is being drawn.
+    if (editor.tool === "scissors" && !e.shiftKey && editor.scissors.key(e.key)) {
+      handled();
+      return;
+    }
+
+    if (e.key === "Tab") {
+      handled();
+      editor.togglePanels();
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      handled();
+      editor.deleteLayer();
+    } else if (e.key.startsWith("Arrow")) {
+      if (!editor.selectedId) return;
+      handled();
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+      const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+      editor.nudgeSelected(dx, dy);
+    } else if (!e.shiftKey && key.length === 1) {
+      const tool = TOOLS.find((t) => t.key.toLowerCase() === key);
+      if (tool) {
+        handled();
+        editor.setTool(tool.id);
+      }
+    }
+  };
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
+}
+
+/** True for a focused element that takes part in Tab navigation. */
+function isControl(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target !== document.body && target.tabIndex >= 0;
+}

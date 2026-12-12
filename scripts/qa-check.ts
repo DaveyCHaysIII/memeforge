@@ -1,0 +1,68 @@
+/**
+ * CLI for the QA gates, run by .github/workflows/qa-gates.yml.
+ *
+ *   tsx scripts/qa-check.ts attached --base <git-ref>   # gate 1: feature -> dev
+ *   tsx scripts/qa-check.ts complete                    # gate 2: dev -> main
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { checkQaAttached, checkQaComplete, isPendingQaPath, newlyTicked, PENDING_DIR, type GateResult } from "./qa-lib";
+
+function git(...args: string[]): string {
+  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+}
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+function report(title: string, r: GateResult): never {
+  const lines = [`## ${title}: ${r.ok ? "passed" : "FAILED"}`, "", ...r.messages.map((m) => `    ${m}`)];
+  console.log(lines.join("\n"));
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary) execFileSync("sh", ["-c", `cat >> "${summary}"`], { input: lines.join("\n") + "\n" });
+  process.exit(r.ok ? 0 : 1);
+}
+
+function attached(): never {
+  const base = arg("--base");
+  if (!base) throw new Error("--base <ref> is required");
+  const changed = git("diff", "--name-only", "--diff-filter=AM", `${base}...HEAD`)
+    .split("\n")
+    .filter(isPendingQaPath)
+    .map((path) => ({ path, content: readFileSync(path, "utf8") }));
+
+  const result = checkQaAttached(changed);
+
+  // Surface any boxes ticked in this PR so a reviewer can confirm a person did it.
+  for (const f of changed) {
+    let before = "";
+    try {
+      before = git("show", `${base}:${f.path}`);
+    } catch {
+      /* new file */
+    }
+    for (const t of newlyTicked(before, f.content)) result.messages.push(`NOTE ticked in this PR: ${f.path}: ${t}`);
+  }
+  report("QA tasks attached", result);
+}
+
+function complete(): never {
+  const files = existsSync(PENDING_DIR)
+    ? readdirSync(PENDING_DIR).map((name) => {
+        const path = join(PENDING_DIR, name).replace(/\\/g, "/");
+        return { path, content: readFileSync(path, "utf8") };
+      })
+    : [];
+  report("QA complete", checkQaComplete(files));
+}
+
+const cmd = process.argv[2];
+if (cmd === "attached") attached();
+else if (cmd === "complete") complete();
+else {
+  console.error("usage: qa-check.ts attached --base <ref> | complete");
+  process.exit(2);
+}

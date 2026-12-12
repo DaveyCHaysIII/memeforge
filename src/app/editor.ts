@@ -1,0 +1,532 @@
+/**
+ * The editor's state and actions: document history, files, selection, active tool,
+ * view (zoom/pan) and rendering. The UI (src/ui) reads this and calls its methods;
+ * input handlers (canvas-input.ts, shortcuts.ts) translate events into these calls.
+ */
+import { History, type Command } from "../commands/history";
+import {
+  duplicateLayerCommand,
+  importImageCommand,
+  removeLayerCommand,
+  reorderLayerCommand,
+  updateLayerCommand,
+  compositeCommand,
+} from "../commands/layer-commands";
+import {
+  EMPTY_DOC,
+  findLayer,
+  isEmpty,
+  layerIndex,
+  updateLayer,
+  type Doc,
+  type ImageId,
+  type Layer,
+  type LayerId,
+  type LayerPatch,
+} from "../model/document";
+import { pickImageFiles } from "../platform/files";
+import { Compositor, type CompositeOptions } from "../render/compositor";
+import { centered, clampZoom, fitView, zoomAt, type ViewState } from "../render/view";
+import { ScreenRenderer } from "../render/viewport";
+import { ScissorsTool } from "../tools/scissors-tool";
+import { flip, translate } from "../tools/transform-math";
+import { cropLayerCommand } from "../commands/cutout-commands";
+import { keptBounds, MAX_FEATHER } from "../model/cutout";
+import { FileLibrary, makeThumbnail, type FileEntry } from "./files";
+import { cropSource, ImageStore, MAX_IMPORT_SIDE, newId } from "./images";
+import { importToLibrary, type ImportResult } from "./import";
+
+export type ToolId = "move" | "scissors" | "brush" | "eraser" | "text" | "crop" | "eyedropper";
+
+export interface ToolInfo {
+  id: ToolId;
+  label: string;
+  key: string;
+  /** Milestone that brings the tool, if it isn't available yet. */
+  comingIn?: string;
+}
+
+export const TOOLS: readonly ToolInfo[] = [
+  { id: "move", label: "Move", key: "V" },
+  { id: "scissors", label: "Scissors", key: "S" },
+  { id: "brush", label: "Brush", key: "B", comingIn: "M3b" },
+  { id: "eraser", label: "Eraser", key: "E", comingIn: "M3b" },
+  { id: "text", label: "Text", key: "T", comingIn: "M5" },
+  { id: "crop", label: "Crop", key: "C", comingIn: "M7" },
+  { id: "eyedropper", label: "Eyedropper", key: "I", comingIn: "M3b" },
+];
+
+export type Listener = () => void;
+
+const NUDGE_MERGE_MS = 1000;
+
+/** How strongly the hidden part of a cut-out shows while the Scissors tool edits it. */
+export const SCISSORS_GHOST_ALPHA = 0.3;
+
+export class Editor {
+  private lastNudgeAt = -Infinity;
+  readonly images = new ImageStore();
+  readonly files = new FileLibrary();
+  readonly history = new History(EMPTY_DOC, 200, (ids) => this.releaseImages(ids));
+  readonly canvas: HTMLCanvasElement;
+  private readonly gl: WebGL2RenderingContext;
+  private gpu: { compositor: Compositor; screen: ScreenRenderer } | null = null;
+
+  private _view: ViewState = { zoom: 1, offsetX: 0, offsetY: 0 };
+  /** While true the view re-fits on resize and when the canvas size changes. */
+  private fitting = true;
+  private _selected: LayerId | null = null;
+  private _tool: ToolId = "move";
+  private _preview: Doc | null = null;
+  private _panelsHidden = false;
+  private composited: Doc | null = null;
+  private compositedGhost = "";
+  /** compositor.generation right after our last composite, to notice composites by others. */
+  private compositedGeneration = -1;
+  private lastDocSize = "0x0";
+  private frame = 0;
+  private picking = false;
+  private _message = "";
+  private renderError = "";
+  private readonly listeners = new Set<Listener>();
+  /** Thumbnails for images made in the editor (e.g. by cropping), which have no file. */
+  private readonly imageThumbs = new Map<ImageId, string>();
+  readonly scissors = new ScissorsTool(this);
+
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.canvas.dataset.testid = "canvas";
+    const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, preserveDrawingBuffer: false });
+    if (!gl) throw new Error("WebGL2 is not available");
+    this.gl = gl;
+    this.createGpu();
+
+    // The GPU can drop the context (driver update or reset, sleep, GPU switch).
+    // Rebuild everything from the image store when it comes back.
+    this.canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      this.gpu = null;
+      this.composited = null;
+      this.renderError = "Graphics reset, restoring…";
+      this.emit();
+    });
+    this.canvas.addEventListener("webglcontextrestored", () => {
+      this.renderError = "";
+      this.createGpu();
+      this.requestRender();
+    });
+
+    this.history.subscribe(() => {
+      if (this._selected && !findLayer(this.doc, this._selected)) this._selected = null;
+      this.requestRender();
+    });
+    new ResizeObserver(() => this.requestRender()).observe(this.canvas);
+  }
+
+  // ---- state -------------------------------------------------------------------------
+
+  get doc(): Doc {
+    return this.history.doc;
+  }
+
+  /** What is on screen: the document, or a live preview during a drag. */
+  get displayDoc(): Doc {
+    return this._preview ?? this.history.doc;
+  }
+
+  get view(): ViewState {
+    return this._view;
+  }
+
+  get selectedId(): LayerId | null {
+    return this._selected;
+  }
+
+  get selectedLayer(): Layer | undefined {
+    return this._selected ? findLayer(this.displayDoc, this._selected) : undefined;
+  }
+
+  /**
+   * Composite options for the on-screen view only. While Scissors is active, the hidden
+   * part of the selected layer's cut-out shows faintly so new shapes aren't drawn blind.
+   * Export and copy never use these.
+   */
+  get viewOptions(): CompositeOptions {
+    const layer = this._tool === "scissors" ? this.selectedLayer : undefined;
+    return layer?.cutout ? { ghost: { layerId: layer.id, alpha: SCISSORS_GHOST_ALPHA } } : {};
+  }
+
+  get tool(): ToolId {
+    return this._tool;
+  }
+
+  get panelsHidden(): boolean {
+    return this._panelsHidden;
+  }
+
+  get message(): string {
+    return this._message;
+  }
+
+  get statusError(): string {
+    return this.renderError;
+  }
+
+  get compositor(): Compositor {
+    if (!this.gpu) throw new Error("Graphics are not available right now");
+    return this.gpu.compositor;
+  }
+
+  get maxImportSide(): number {
+    return Math.min(MAX_IMPORT_SIDE, this.gpu?.compositor.maxTextureSize ?? MAX_IMPORT_SIDE);
+  }
+
+  subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) l();
+  }
+
+  /** Tools call this when their on-canvas state (shown in the overlay) changes. */
+  toolChanged(): void {
+    this.emit();
+  }
+
+  setMessage(message: string): void {
+    this._message = message;
+    this.emit();
+  }
+
+  /** Ends the current run of merged edits, so the next edit is its own undo step. */
+  breakCoalescing(): void {
+    this.history.breakCoalescing();
+  }
+
+  select(id: LayerId | null): void {
+    if (id === this._selected) return;
+    this.scissors.cancel();
+    this._selected = id && findLayer(this.doc, id) ? id : null;
+    this.history.breakCoalescing();
+    this.requestRender();
+  }
+
+  setTool(tool: ToolId): void {
+    const info = TOOLS.find((t) => t.id === tool);
+    if (info?.comingIn) {
+      this.setMessage(`${info.label} arrives in ${info.comingIn}`);
+      return;
+    }
+    if (tool !== this._tool) this.scissors.cancel();
+    this._tool = tool;
+    this.requestRender();
+  }
+
+  togglePanels(): void {
+    this._panelsHidden = !this._panelsHidden;
+    this.emit();
+  }
+
+  // ---- history -----------------------------------------------------------------------
+
+  commit(cmd: Command, coalesceKey?: string): void {
+    this._preview = null;
+    this.history.execute(cmd, coalesceKey);
+  }
+
+  /** Shows `doc` instead of the real document until commit() or cancelPreview(). */
+  preview(doc: Doc): void {
+    this._preview = doc;
+    this.requestRender();
+  }
+
+  cancelPreview(): void {
+    if (!this._preview) return;
+    this._preview = null;
+    this.requestRender();
+  }
+
+  previewLayer(id: LayerId, patch: LayerPatch): void {
+    this.preview(updateLayer(this.doc, id, patch));
+  }
+
+  undo(): void {
+    // Undo while drawing a shape drops the shape rather than an earlier edit.
+    if (this.scissors.draft) return this.scissors.cancel();
+    this._preview = null;
+    this.history.undo();
+  }
+
+  redo(): void {
+    // Keep a shape in progress unless there is something to redo.
+    if (this.scissors.draft && !this.history.canRedo) return;
+    this.scissors.cancel();
+    this._preview = null;
+    this.history.redo();
+  }
+
+  // ---- files and placement -----------------------------------------------------------
+
+  async openFiles(): Promise<ImportResult> {
+    if (this.picking) return { added: [], failed: [] };
+    this.picking = true;
+    try {
+      return await this.import(await pickImageFiles());
+    } finally {
+      this.picking = false;
+    }
+  }
+
+  /**
+   * Adds files to the Files panel. With `place`, every file is also placed as a layer,
+   * centred on `place.at` (a document point) or on the canvas. Without it, only the first
+   * file is placed, and only if the canvas is empty.
+   */
+  async import(files: readonly File[], place?: { at?: { x: number; y: number } }): Promise<ImportResult> {
+    if (files.length === 0) return { added: [], failed: [] };
+    this._message = "";
+    const result = await importToLibrary(files, this.files, this.images, this.maxImportSide, () => this.emit());
+    this._message = result.failed.length ? `Couldn't open: ${result.failed.join(", ")}` : "";
+    if (place) this.placeFiles(result.added, isEmpty(this.doc) ? undefined : place.at);
+    else if (isEmpty(this.doc) && result.added[0]) this.placeFiles([result.added[0]]);
+    this.emit();
+    return result;
+  }
+
+  placeFile(fileId: string, at?: { x: number; y: number }): void {
+    const file = this.files.get(fileId);
+    if (file) this.placeFiles([file], at);
+  }
+
+  private placeFiles(files: readonly FileEntry[], at?: { x: number; y: number }): void {
+    if (files.length === 0) return;
+    const commands = files.map((f) =>
+      importImageCommand(
+        {
+          kind: "image",
+          id: newId("layer"),
+          name: f.name,
+          imageId: f.imageId,
+          width: f.width,
+          height: f.height,
+          visible: true,
+          opacity: 1,
+          blendMode: "normal",
+        },
+        at,
+      ),
+    );
+    this.commit(commands.length === 1 ? commands[0]! : compositeCommand(`Place ${commands.length} images`, commands));
+    this._selected = this.doc.layers.at(-1)?.id ?? null;
+    this.emit();
+  }
+
+  thumbFor(imageId: ImageId): string | undefined {
+    return this.files.byImage(imageId)?.thumbUrl ?? this.imageThumbs.get(imageId);
+  }
+
+  // ---- layer actions -----------------------------------------------------------------
+
+  updateLayer(id: LayerId, patch: LayerPatch, label: string, coalesceKey?: string): void {
+    if (!findLayer(this.doc, id)) return;
+    this.commit(updateLayerCommand(id, patch, label), coalesceKey);
+  }
+
+  deleteLayer(id: LayerId | null = this._selected): void {
+    if (!id || !findLayer(this.doc, id)) return;
+    const i = layerIndex(this.doc, id);
+    this.commit(removeLayerCommand(id));
+    const layers = this.doc.layers;
+    this._selected = layers[Math.min(i, layers.length - 1)]?.id ?? null;
+    this.emit();
+  }
+
+  duplicateLayer(id: LayerId | null = this._selected): void {
+    if (!id || !findLayer(this.doc, id)) return;
+    const copyId = newId("layer");
+    this.commit(duplicateLayerCommand(id, copyId));
+    this._selected = copyId;
+    this.emit();
+  }
+
+  /** Moves a layer to `index`, counted from the bottom of the stack. */
+  reorderLayer(id: LayerId, index: number): void {
+    const from = layerIndex(this.doc, id);
+    const to = Math.max(0, Math.min(index, this.doc.layers.length - 1));
+    if (from < 0 || from === to) return;
+    this.commit(reorderLayerCommand(id, to));
+  }
+
+  /** Moves the selected layer one step up (+1) or down (-1) the stack. */
+  raiseSelected(delta: 1 | -1): void {
+    if (!this._selected) return;
+    this.reorderLayer(this._selected, layerIndex(this.doc, this._selected) + delta);
+  }
+
+  nudgeSelected(dx: number, dy: number): void {
+    const layer = this._selected ? findLayer(this.doc, this._selected) : undefined;
+    if (!layer) return;
+    // A burst of nudges is one undo step; a pause of a second starts a new one.
+    const now = performance.now();
+    if (now - this.lastNudgeAt > NUDGE_MERGE_MS) this.history.breakCoalescing();
+    this.lastNudgeAt = now;
+    this.updateLayer(layer.id, { transform: translate(layer.transform, dx, dy) }, "Nudge layer", `nudge:${layer.id}`);
+  }
+
+  flipSelected(axis: "x" | "y"): void {
+    const layer = this._selected ? findLayer(this.doc, this._selected) : undefined;
+    if (!layer) return;
+    this.updateLayer(layer.id, { transform: flip(layer.transform, axis) }, axis === "x" ? "Flip horizontal" : "Flip vertical");
+  }
+
+  /** Back to 100% size, no rotation, no flip; the layer stays where it is. */
+  resetTransform(): void {
+    const layer = this._selected ? findLayer(this.doc, this._selected) : undefined;
+    if (!layer) return;
+    const t = layer.transform;
+    this.updateLayer(layer.id, { transform: { ...t, scaleX: 1, scaleY: 1, rotation: 0 } }, "Reset transform");
+  }
+
+  // ---- cut-out ------------------------------------------------------------------------
+
+  /** Live feather while dragging the slider; `commit` makes it an undo step. */
+  setFeather(feather: number, commit: boolean): void {
+    const layer = this.selectedLayer;
+    if (!layer?.cutout) return;
+    const cutout = { ...layer.cutout, feather: Math.max(0, Math.min(MAX_FEATHER, feather)) };
+    if (commit) this.updateLayer(layer.id, { cutout }, "Feather cut-out", `feather:${layer.id}`);
+    else this.previewLayer(layer.id, { cutout });
+  }
+
+  setCutoutInverted(invert: boolean): void {
+    const layer = this.selectedLayer;
+    if (!layer?.cutout) return;
+    this.updateLayer(layer.id, { cutout: { ...layer.cutout, invert } }, invert ? "Invert cut-out" : "Un-invert cut-out");
+  }
+
+  removeCutout(): void {
+    const layer = this.selectedLayer;
+    if (!layer?.cutout) return;
+    this.scissors.cancel();
+    this.updateLayer(layer.id, { cutout: undefined }, "Remove cut-out");
+  }
+
+  /** Trims the selected layer to its cut-out's bounds. Nothing moves on the canvas. */
+  async cropToCutout(): Promise<void> {
+    const layer = this.selectedLayer;
+    const rect = layer?.cutout && keptBounds(layer.cutout, layer.width, layer.height);
+    const source = layer && this.images.get(layer.imageId);
+    if (!layer || !rect || !source) return;
+    if (rect.width === layer.width && rect.height === layer.height) {
+      this.setMessage("The cut-out already fills the layer");
+      return;
+    }
+    this.scissors.cancel();
+    const cropped = await cropSource(source, rect);
+    // The layer may have changed while the pixels were being copied.
+    if (findLayer(this.doc, layer.id) !== layer) {
+      if (cropped instanceof ImageBitmap) cropped.close();
+      return;
+    }
+    const imageId = this.images.add(cropped);
+    if (cropped instanceof ImageBitmap) {
+      void makeThumbnail(cropped).then((url) => {
+        if (!this.images.get(imageId)) return URL.revokeObjectURL(url);
+        this.imageThumbs.set(imageId, url);
+        this.emit();
+      });
+    }
+    this.commit(cropLayerCommand(layer.id, imageId, rect));
+  }
+
+  // ---- view --------------------------------------------------------------------------
+
+  setView(view: ViewState): void {
+    this.fitting = false;
+    this._view = view;
+    this.requestRender();
+  }
+
+  zoomBy(factor: number, sx?: number, sy?: number): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.setView(zoomAt(this._view, factor, sx ?? w / 2, sy ?? h / 2));
+  }
+
+  /** Fits the whole document in the window (enlarging small images too). */
+  fitToWindow(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.setView(fitView(this.doc.width, this.doc.height, w, h, true));
+  }
+
+  actualSize(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.setView(centered(this.doc.width, this.doc.height, w, h, clampZoom(1)));
+  }
+
+  // ---- rendering ---------------------------------------------------------------------
+
+  requestRender(): void {
+    this.emit();
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.render();
+    });
+  }
+
+  /** Renders immediately. Exposed for tests. */
+  render(): void {
+    const gpu = this.gpu;
+    if (!gpu || this.gl.isContextLost()) return;
+    const doc = this.displayDoc;
+    const { clientWidth, clientHeight } = this.canvas;
+    const size = `${doc.width}x${doc.height}`;
+    if (size !== this.lastDocSize) {
+      this.lastDocSize = size;
+      this.fitting = true;
+    }
+    if (this.fitting) this._view = fitView(doc.width, doc.height, clientWidth, clientHeight);
+    try {
+      const options = this.viewOptions;
+      const ghostKey = options.ghost ? `${options.ghost.layerId}:${options.ghost.alpha}` : "";
+      if (
+        doc !== this.composited ||
+        ghostKey !== this.compositedGhost ||
+        gpu.compositor.generation !== this.compositedGeneration
+      ) {
+        this.composited = doc;
+        this.compositedGhost = ghostKey;
+        gpu.compositor.composite(doc, options);
+        this.compositedGeneration = gpu.compositor.generation;
+      }
+      this.renderError = "";
+      gpu.screen.draw(gpu.compositor.lastResult, this._view);
+    } catch (err) {
+      // e.g. not enough GPU memory for a huge canvas. Keep the app usable and say why.
+      this.renderError = `Can't display this image: ${(err as Error).message}`;
+      gpu.screen.draw(null, this._view);
+    }
+    this.emit();
+  }
+
+  private createGpu(): void {
+    this.gpu = {
+      compositor: new Compositor(this.gl, (id) => this.images.get(id)),
+      screen: new ScreenRenderer(this.gl, this.canvas),
+    };
+  }
+
+  private releaseImages(ids: readonly ImageId[]): void {
+    for (const id of ids) {
+      // Files in the Files panel keep their pixels so they can be placed again.
+      if (this.files.usesImage(id)) continue;
+      this.gpu?.compositor.releaseImage(id);
+      this.images.release(id);
+      const thumb = this.imageThumbs.get(id);
+      if (thumb) URL.revokeObjectURL(thumb);
+      this.imageThumbs.delete(id);
+    }
+  }
+}
