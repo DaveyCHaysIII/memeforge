@@ -42,6 +42,12 @@ export class FileLibrary {
     return file;
   }
 
+  remove(id: string): FileEntry | undefined {
+    const file = this.get(id);
+    if (file) this.entries = this.entries.filter((f) => f.id !== id);
+    return file;
+  }
+
   setThumb(id: string, thumbUrl: string): void {
     this.entries = this.entries.map((f) => (f.id === id ? { ...f, thumbUrl } : f));
   }

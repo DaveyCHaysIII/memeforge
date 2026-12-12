@@ -312,6 +312,48 @@ test.describe("move tool", () => {
   });
 });
 
+test.describe("files panel", () => {
+  test.beforeEach(async ({ page }) => setup(page));
+  const items = (page: Page) => page.getByTestId("file-item");
+
+  test("click selects a file; Delete removes it and leaves the layers alone", async ({ page }) => {
+    await items(page).nth(0).click();
+    await expect(items(page).nth(0)).toHaveClass(/selected/);
+    // Only one thing is selected: choosing a file deselects the layer.
+    expect(await hooks(page).selectedName()).toBeNull();
+    await page.keyboard.press("Delete");
+    expect(await hooks(page).fileNames()).toEqual(["sticker"]);
+    await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "2");
+    // The next file is selected, so Backspace removes that one too.
+    await expect(items(page).nth(0)).toHaveClass(/selected/);
+    await page.keyboard.press("Backspace");
+    await expect(items(page)).toHaveCount(0);
+    await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "2");
+  });
+
+  test("a layer placed from a removed file still draws, through undo and redo", async ({ page }) => {
+    const before = await hooks(page).readPixels();
+    await items(page).nth(1).click();
+    await page.keyboard.press("Delete");
+    expect(await hooks(page).fileNames()).toEqual(["bg"]);
+    expect(await hooks(page).readPixels()).toEqual(before);
+    await page.keyboard.press("Control+z");
+    await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "1");
+    await page.keyboard.press("Control+y");
+    await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "2");
+    expect(await hooks(page).readPixels()).toEqual(before);
+  });
+
+  test("selecting a layer again makes Delete remove the layer, not the file", async ({ page }) => {
+    await items(page).nth(0).click();
+    await page.getByTestId("layer-row").nth(0).click();
+    await expect(items(page).nth(0)).not.toHaveClass(/selected/);
+    await page.keyboard.press("Delete");
+    await expect(page.getByTestId("status")).toHaveAttribute("data-layers", "1");
+    await expect(items(page)).toHaveCount(2);
+  });
+});
+
 test.describe("layers panel", () => {
   test.beforeEach(async ({ page }) => setup(page));
   const rows = (page: Page) => page.getByTestId("layer-row");
