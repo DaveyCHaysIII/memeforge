@@ -18,12 +18,14 @@ Tested on: <Windows version, machine, GPU>
 Doesn't block a release. Leave it unticked if you didn't check Linux; the release notes will
 say "not tested".
 
-Tested on: <distro and version, X11 or Wayland, GPU>
+Tested on: EndeavourOS, ThinkPad X1 Carbon 6th gen (Intel UHD 620), X11 or Wayland not checked, dev-a794f2b
 
-- [ ] Run the `.AppImage` and drag a photo from the file manager onto the empty canvas → it opens as the canvas; the app is not replaced by the bare image
-- [ ] Drag a second photo onto the canvas → it's placed as a new layer where you let go; while dragging over the canvas, the drop highlight shows
-- [ ] Drag a photo onto the Files panel → it's added to the Files panel
-- [ ] Drag an entry from the Files panel onto the canvas → it's placed as a layer (dragging inside the app still works)
-- [ ] With two layers, drag one above the other in the Layers panel → their order changes
-- [ ] If your display is scaled (for example 150% or 200%): drag a photo onto the right-hand side of the canvas → it lands where you let go, not up and to the left of it
-- [ ] Drag a file that isn't an image (a .txt or .pdf) onto the window → a message says it couldn't be opened, and the app stays as it was
+- [x] Run the `.AppImage` and drag a photo from the file manager onto the empty canvas → it opens as the canvas; the app is not replaced by the bare image
+- [x] Drag a second photo onto the canvas → it's placed as a new layer where you let go; while dragging over the canvas, the drop highlight shows
+- [x] Drag a photo onto the Files panel → it's added to the Files panel
+- [x] Drag an entry from the Files panel onto the canvas → it's placed as a layer (dragging inside the app still works)
+- [x] With two layers, drag one above the other in the Layers panel → their order changes
+- [x] If your display is scaled (for example 150% or 200%): drag a photo onto the right-hand side of the canvas → it lands where you let go, not up and to the left of it
+- [x] Drag a file that isn't an image (a .txt or .pdf) onto the window → a message says it couldn't be opened, and the app stays as it was
+
+Note: on dev-a794f2b the Files panel didn't show its drop highlight during a desktop drag (Windows does). The drop still worked. Fixed in PR #25.
