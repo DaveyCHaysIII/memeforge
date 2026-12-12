@@ -3,11 +3,12 @@
  *
  *   tsx scripts/qa-check.ts attached --base <git-ref>   # gate 1: feature -> dev
  *   tsx scripts/qa-check.ts complete                    # gate 2: dev -> main
+ *   tsx scripts/qa-check.ts report [--since <git-ref>]  # QA section of the release notes
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { checkQaAttached, checkQaComplete, isPendingQaPath, newlyTicked, PENDING_DIR, type GateResult } from "./qa-lib";
+import { checkQaAttached, checkQaComplete, isPendingQaPath, newlyTicked, PENDING_DIR, qaReport, type GateResult } from "./qa-lib";
 
 function git(...args: string[]): string {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -59,10 +60,24 @@ function complete(): never {
   report("QA complete", checkQaComplete(files));
 }
 
+/** Checklists added or changed since `since` (all of them with no ref), as Markdown on stdout. */
+function releaseNotes(): void {
+  const since = arg("--since");
+  const paths = since
+    ? git("diff", "--name-only", "--no-renames", "--diff-filter=AM", `${since}...HEAD`, "--", "qa/done", "qa/pending")
+    : git("ls-files", "qa/done", "qa/pending");
+  const files = paths
+    .split("\n")
+    .filter((p) => p.endsWith(".md") && existsSync(p))
+    .map((path) => ({ path, content: readFileSync(path, "utf8") }));
+  process.stdout.write(qaReport(files));
+}
+
 const cmd = process.argv[2];
 if (cmd === "attached") attached();
 else if (cmd === "complete") complete();
+else if (cmd === "report") releaseNotes();
 else {
-  console.error("usage: qa-check.ts attached --base <ref> | complete");
+  console.error("usage: qa-check.ts attached --base <ref> | complete | report [--since <ref>]");
   process.exit(2);
 }

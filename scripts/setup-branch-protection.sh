@@ -4,7 +4,7 @@
 set -euo pipefail
 repo="${1:?usage: $0 OWNER/REPO}"
 
-common='"Lint, typecheck, unit tests","Playwright (golden images)","Rust (clippy)","Windows build"'
+common='"Lint, typecheck, unit tests","Playwright (golden images)","Rust (clippy)","Windows build","Linux build"'
 
 protect() {
   local branch="$1" checks="$2"
