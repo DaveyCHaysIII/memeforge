@@ -1,6 +1,8 @@
 name: Dev pre-release
 
-# Every merge to dev publishes an installable build for QA.
+# Every merge to dev publishes an installable build for QA, then deletes all but the
+# newest KEEP_DEV_BUILDS dev builds (and their dev-* tags). Versioned releases (v*) are
+# never touched.
 
 on:
   push:
@@ -36,3 +38,18 @@ jobs:
             src-tauri/target/release/bundle/msi/*.msi \
             --prerelease --target "$GITHUB_SHA" --title "Dev build $tag" \
             --notes "Install this build and work through the checklists in qa/pending/ on the dev branch."
+
+      - name: Prune old dev builds
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP_DEV_BUILDS: 3
+        run: |
+          old="$(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq \
+            '[.[] | select(.prerelease and (.tag_name | startswith("dev-")))]
+             | sort_by(.published_at) | reverse | .[env.KEEP_DEV_BUILDS | tonumber:] | .[].tag_name')"
+          for tag in $old; do
+            echo "Deleting old dev build $tag"
+            gh release delete "$tag" --repo "${{ github.repository }}" --cleanup-tag --yes
+          done
+          [ -n "$old" ] || echo "Nothing to prune."
