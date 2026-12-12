@@ -28,6 +28,10 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with: { workspaces: src-tauri }
       - run: npm ci
+      - name: Name the build
+        shell: bash
+        # Shown in the window title and status bar; matches this pre-release's tag below.
+        run: echo "MEMEFORGE_BUILD=dev-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - run: npx tauri build
       - uses: actions/upload-artifact@v4
         with:
