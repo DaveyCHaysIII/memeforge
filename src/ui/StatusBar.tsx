@@ -1,3 +1,4 @@
+import { appTitle, versionLabel } from "../app/app-info";
 import type { Editor } from "../app/editor";
 import { isEmpty } from "../model/document";
 
@@ -35,6 +36,9 @@ export function StatusBar({ editor }: { editor: Editor }) {
       {extra.map((t) => (
         <span key={t}>{t}</span>
       ))}
+      <span class="version" data-testid="app-version" title={appTitle()}>
+        {versionLabel()}
+      </span>
     </footer>
   );
 }
