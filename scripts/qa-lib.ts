@@ -202,7 +202,7 @@ export function qaReport(files: { path: string; content: string }[]): string {
 
 /** An owner code review checklist ("# QA: Owner code review, ..."): reported as areas read, not per platform. */
 export function isCodeReview(f: QaFile): boolean {
-  return /\bcode review\b/i.test(f.title ?? "");
+  return /^Owner code review\b/i.test(f.title ?? "");
 }
 
 /**
