@@ -1,4 +1,4 @@
-# QA: Files panel highlight during a desktop drag on Linux  (PR #<number>)
+# QA: Files panel highlight during a desktop drag on Linux  (PR #25)
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have a photo in a folder.
 
