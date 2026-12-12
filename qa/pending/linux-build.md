@@ -1,4 +1,4 @@
-# QA: Linux builds and optional Linux QA  (PR #<number>)
+# QA: Linux builds and optional Linux QA  (PR #20)
 
 Build: the first `dev-<sha>` pre-release published after this PR merges.
 
