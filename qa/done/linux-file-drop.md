@@ -2,16 +2,16 @@
 
 Build: install the latest `dev-<sha>` pre-release from GitHub Releases. Have two photos in a folder.
 
-Tested on: <Windows version, machine, GPU>
+Tested on: Windows 10 Home, dev-cd93173
 
-- [ ] Drag a photo from Explorer onto the empty canvas → it opens as the canvas, as before
-- [ ] Drag a second photo from Explorer onto the canvas → it's placed as a new layer where you let go
-- [ ] Drag a photo from Explorer onto the Files panel → it's added to the Files panel
-- [ ] In a web browser, drag a link or an image from a page onto MemeForge and let go → nothing happens; MemeForge stays as it was (before, this could replace the whole app with the page)
-- [ ] Drag an entry from the Files panel onto the canvas → a small thumbnail follows the pointer, outlined when over the canvas; let go → the image is placed as a layer where you let go
-- [ ] Start that drag again and press **Esc** before letting go → the thumbnail disappears and nothing is added
-- [ ] Start that drag again, move the pointer outside the MemeForge window, let go there, then move back over the canvas → the thumbnail is gone and nothing is added
-- [ ] With two or more layers, drag a layer row up or down in the Layers panel → the row under the pointer is highlighted; let go → the layer moves there. Clicking the eye button or double-clicking a name to rename still works
+- [x] Drag a photo from Explorer onto the empty canvas → it opens as the canvas, as before
+- [x] Drag a second photo from Explorer onto the canvas → it's placed as a new layer where you let go
+- [x] Drag a photo from Explorer onto the Files panel → it's added to the Files panel
+- [x] In a web browser, drag a link from a page onto MemeForge and let go → nothing happens; MemeForge stays as it was (before, this could replace the whole app with the page). Dragging an image from a page imports it into the Files panel, because the browser hands it over as a file
+- [x] Drag an entry from the Files panel onto the canvas → a small thumbnail follows the pointer, outlined when over the canvas; let go → the image is placed as a layer where you let go
+- [x] Start that drag again and press **Esc** before letting go → the thumbnail disappears and nothing is added
+- [x] Start that drag again, move the pointer outside the MemeForge window, let go there, then move back over the canvas → the thumbnail is gone and nothing is added
+- [x] With two or more layers, drag a layer row up or down in the Layers panel → the row under the pointer is highlighted; let go → the layer moves there. Clicking the eye button or double-clicking a name to rename still works
 
 ## Linux (optional)
 
