@@ -7,7 +7,7 @@ Tested on: Windows 10 Home, dev-cd93173
 - [x] Drag a photo from Explorer onto the empty canvas → it opens as the canvas, as before
 - [x] Drag a second photo from Explorer onto the canvas → it's placed as a new layer where you let go
 - [x] Drag a photo from Explorer onto the Files panel → it's added to the Files panel
-- [x] In a web browser, drag a link or an image from a page onto MemeForge and let go → nothing happens; MemeForge stays as it was (before, this could replace the whole app with the page)
+- [x] In a web browser, drag a link from a page onto MemeForge and let go → nothing happens; MemeForge stays as it was (before, this could replace the whole app with the page). Dragging an image from a page imports it into the Files panel, because the browser hands it over as a file
 - [x] Drag an entry from the Files panel onto the canvas → a small thumbnail follows the pointer, outlined when over the canvas; let go → the image is placed as a layer where you let go
 - [x] Start that drag again and press **Esc** before letting go → the thumbnail disappears and nothing is added
 - [x] Start that drag again, move the pointer outside the MemeForge window, let go there, then move back over the canvas → the thumbnail is gone and nothing is added
